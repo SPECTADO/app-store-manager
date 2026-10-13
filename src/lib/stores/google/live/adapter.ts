@@ -3,6 +3,7 @@ import { classifyTrack } from '@/lib/domain/classify-google';
 import { log } from '@/lib/log';
 import { StoreError, isStoreError } from '@/lib/stores/errors';
 import type { FetchLike } from '@/lib/stores/http';
+import { type IconRead, downloadIcon } from '@/lib/stores/icon';
 import type { GoogleStore } from '@/lib/stores/google/interface';
 import { planTrackUpdate, releaseKey } from '@/lib/stores/google/plan-track-update';
 import type {
@@ -82,6 +83,9 @@ const bundlesSchema = z.object({
 });
 const listingsSchema = z.object({ listings: z.array(z.object({ language: z.string() })).optional() });
 const detailsSchema = z.object({ defaultLanguage: z.string().optional() });
+const imagesSchema = z.object({
+  images: z.array(z.object({ url: z.string().optional(), sha256: z.string().optional(), sha1: z.string().optional() })).optional(),
+});
 const testersSchema = z.object({ googleGroups: z.array(z.string()).optional() });
 
 const STATUSES: readonly PlayStatus[] = ['draft', 'inProgress', 'halted', 'completed', 'statusUnspecified'];
@@ -288,6 +292,21 @@ export function createLiveGoogleStore(opts: LiveGoogleOptions): GoogleStore {
         if (list) summaries[t.track] = list;
       });
       return { packageName: pkg, tracks, summaries };
+    },
+
+    async readIcon(pkg, knownKey): Promise<IconRead> {
+      const op = 'readIcon';
+      const image = await session(pkg, op, async (edit) => {
+        const language = parse(op, 'edits.details.get', detailsSchema, await edit.get('details', 'details')).defaultLanguage;
+        if (!language) return null;
+        const json = await edit.get(`listings/${seg(language)}/icon`, 'listings/{language}/icon');
+        return parse(op, 'edits.images.list', imagesSchema, json).images?.find((i) => i.url) ?? null;
+      });
+      if (!image?.url) return { kind: 'none' };
+      const key = image.sha256 ?? image.sha1 ?? image.url;
+      if (key === knownKey) return { kind: 'unchanged', key };
+      const icon = await downloadIcon(image.url, key, { op, store: 'google', fetch: opts.fetch, sleep: opts.sleep, random: opts.random });
+      return { kind: 'icon', icon };
     },
 
     async getReleaseContext(pkg): Promise<PlayReleaseContext> {

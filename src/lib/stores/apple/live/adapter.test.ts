@@ -841,3 +841,49 @@ describe('LIVE AppleStore: review submissions', () => {
     ff.assertDone();
   });
 });
+
+describe('LIVE AppleStore: readIcon (ADR-0020)', () => {
+  const Q_ICON = `filter[app]=${APP}&filter[processingState]=VALID&filter[preReleaseVersion.platform]=IOS&sort=-uploadedDate&limit=1&fields[builds]=iconAssetToken`;
+  const TEMPLATE = 'https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/ce/d0/AppIcon.png/{w}x{h}bb.{f}';
+  const build = (token: unknown) => ({ data: [{ type: 'builds', id: 'b-1', attributes: { iconAssetToken: token } }] });
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+
+  it('newest processed build → downloads the 128 px PNG from the template, without an Authorization header', async () => {
+    const { ff, store } = mk([
+      call('GET', `/v1/builds?${Q_ICON}`, ok(build({ templateUrl: TEMPLATE, width: 1024, height: 1024 }))),
+      { method: 'GET', path: '/image/thumb/Purple211/v4/ce/d0/AppIcon.png/128x128bb.png', reply: { bytes: PNG } },
+    ]);
+    const read = await store.readIcon(APP, null);
+    ff.assertDone();
+    expect(read).toEqual({ kind: 'icon', icon: { key: TEMPLATE, contentType: 'image/png', bytes: PNG } });
+    expect(ff.calls[1]?.headers.authorization).toBeUndefined();
+  });
+
+  it('same template as knownKey → unchanged, nothing downloaded', async () => {
+    const { ff, store } = mk([call('GET', `/v1/builds?${Q_ICON}`, ok(build({ templateUrl: TEMPLATE })))]);
+    expect(await store.readIcon(APP, TEMPLATE)).toEqual({ kind: 'unchanged', key: TEMPLATE });
+    ff.assertDone();
+  });
+
+  it('no build, or a build without an iconAssetToken → none', async () => {
+    const { ff, store } = mk([call('GET', `/v1/builds?${Q_ICON}`, ok(empty)), call('GET', `/v1/builds?${Q_ICON}`, ok(build(null)))]);
+    expect(await store.readIcon(APP, null)).toEqual({ kind: 'none' });
+    expect(await store.readIcon(APP, null)).toEqual({ kind: 'none' });
+    ff.assertDone();
+  });
+
+  it('a body that is not PNG/JPEG/WebP (e.g. SVG) → StoreError ICON_INVALID', async () => {
+    const { store } = mk([
+      call('GET', `/v1/builds?${Q_ICON}`, ok(build({ templateUrl: TEMPLATE }))),
+      { method: 'GET', path: /128x128bb\.png$/, reply: { text: '<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>' } },
+    ]);
+    await expect(store.readIcon(APP, null)).rejects.toMatchObject({ kind: 'unknown', code: 'ICON_INVALID' });
+  });
+
+  it('a 429 is not retried', async () => {
+    const { ff, store, sleeps } = mk([call('GET', `/v1/builds?${Q_ICON}`, fail(429, errorRateLimit))]);
+    await expect(store.readIcon(APP, null)).rejects.toMatchObject({ kind: 'rate_limited' });
+    expect(sleeps).toEqual([]);
+    ff.assertDone();
+  });
+});

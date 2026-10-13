@@ -148,6 +148,17 @@ describe('dashboard aggregation', () => {
   });
 });
 
+describe('product icon (ADR-0020)', () => {
+  const row = (apps: DashboardAppInput[]) => buildDashboard([{ id: 'p1', name: 'Tickets', apps }], 0)[0]?.iconUrl;
+
+  it('prefers the Apple icon, falls back to Google, else null', () => {
+    expect(row([app('google', [], { iconUrl: '/icons/g?v=1' }), app('apple', [], { iconUrl: '/icons/a?v=1' })])).toBe('/icons/a?v=1');
+    expect(row([app('google', [], { iconUrl: '/icons/g?v=1' }), app('apple', [], { iconUrl: null })])).toBe('/icons/g?v=1');
+    expect(row([app('apple', [])])).toBeNull();
+    expect(row([])).toBeNull();
+  });
+});
+
 describe('entry helpers', () => {
   it('finalizeEntries orders by bucket and makes keys unique', () => {
     const out = finalizeEntries([

@@ -15,6 +15,13 @@
       "when": 1791880312270,
       "tag": "0001_usage_stats",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1791920318616,
+      "tag": "0002_app_icons",
+      "breakpoints": true
     }
   ]
 }

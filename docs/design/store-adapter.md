@@ -384,3 +384,15 @@ MOCK (`src/lib/stores/mock/*`), choices the table above left open:
 - MOCK (`mock/apple-stats.ts`, `mock/google-stats.ts`): deterministic from the world clock and `mockStatValue`;
   seeds per [stats.md](stats.md) §8; extra fault hooks `apple.instance.republish` and `fetchStats.instance`;
   downloads logged as `fetchStats.instance` / `fetchStats.download` calls.
+
+## 8. App icons (2026-10-13; ADR-0020)
+`readIcon(ref, knownKey): IconRead` on both stores. It returns `{kind:'none'}`, `{kind:'unchanged', key}` (key equals
+`knownKey`, nothing downloaded) or `{kind:'icon', icon:{key, contentType, bytes}}`. Shared helpers live in
+`src/lib/stores/icon.ts`: `downloadIcon` (`fetchBytes` with no auth header, 2 MiB cap, transient retries) and
+`sniffImageType` (PNG/JPEG/WebP only, else StoreError `unknown` / `ICON_INVALID`).
+- Apple LIVE: `GET /v1/builds?filter[app]={id}&filter[processingState]=VALID&filter[preReleaseVersion.platform]=IOS&sort=-uploadedDate&limit=1&fields[builds]=iconAssetToken`
+  (a 429 is not retried). Key = `iconAssetToken.templateUrl`, downloaded as `128x128bb.png`.
+- Google LIVE: `E{ GET details; GET listings/{defaultLanguage}/icon }`, then the first image's `url` is downloaded
+  outside the lock. Key = `sha256` (else `sha1`, else the URL).
+- MOCK (`mock/icon.ts`): a solid 64 px PNG coloured by the ref, key `mock-<store>:<ref>`. Faults go on op `readIcon`
+  (Google: also `readIcon.images.list`).

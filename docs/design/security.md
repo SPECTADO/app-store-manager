@@ -184,3 +184,11 @@ in). Not yet checked behind a real reverse proxy.
 - The only store mutation without a user (ADR-0019) is audited pending-first as `SYSTEM_ACTOR`; a 403 blocks
   scheduled retries until the secret changes. Members may refresh stats (read-only, 1 h throttle per app) but not
   set a bucket.
+
+## 14. App icons (2026-10-13; ADR-0020)
+`GET /icons/[storeAppId]` (route handler): 401 without a valid session (`getActor`), and 404 without stored bytes.
+Otherwise it returns the bytes with the stored content type, which is sniffed at download and only ever PNG, JPEG
+or WebP (never SVG), plus `Content-Security-Policy: default-src 'none'` and
+`Cache-Control: private, max-age=604800, immutable` (the URL carries `?v=<fetchedAt>`). The CSP `img-src` is
+unchanged: the browser never loads Apple or Google origins. The server fetches icons without credentials, and
+each download is capped at 2 MiB.

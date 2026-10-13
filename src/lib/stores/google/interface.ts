@@ -1,3 +1,4 @@
+import type { IconRead } from '@/lib/stores/icon';
 import type {
   GoogleAppState,
   PlayCommitResult,
@@ -20,6 +21,11 @@ export interface GoogleStore {
   readAppState(pkg: string): Promise<GoogleAppState>;
   /** wizard / promote form, always fresh */
   getReleaseContext(pkg: string): Promise<PlayReleaseContext>;
+  /**
+   * Icon (ADR-0020): E{ details (default language); listings/{language}/icon }. Downloads only when the image sha256
+   * differs from `knownKey`.
+   */
+  readIcon(pkg: string, knownKey: string | null): Promise<IconRead>;
   /** on demand only, never in sync */
   getTrackTesters(pkg: string, track: string): Promise<{ googleGroups: string[] }>;
   promote(pkg: string, input: PromoteInput): Promise<PlayCommitResult>;

@@ -695,3 +695,38 @@ describe('LIVE GoogleStore (store-adapter.md §2.1)', () => {
     });
   });
 });
+
+describe('LIVE GoogleStore: readIcon (ADR-0020)', () => {
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+  const URL_PATH = '/icon-abc';
+  const images = { images: [{ id: 'i1', url: `https://lh3.googleusercontent.com${URL_PATH}`, sha1: 's1', sha256: 'h256' }] };
+
+  it('E{ details; listings/{defaultLanguage}/icon } → downloads the image outside the edit, keyed by sha256', async () => {
+    const { ff, store } = setup([
+      r.insert(),
+      r.get('details', details),
+      r.get('listings/en-US/icon', images),
+      r.del(),
+      { method: 'GET', path: URL_PATH, reply: free({ bytes: PNG }) },
+    ]);
+    expect(await store.readIcon(PKG, null)).toEqual({ kind: 'icon', icon: { key: 'h256', contentType: 'image/png', bytes: PNG } });
+    ff.assertDone();
+    expect(ff.calls.at(-1)?.headers.authorization).toBeUndefined();
+  });
+
+  it('same sha256 as knownKey → unchanged; no images → none', async () => {
+    const { ff, store } = setup([
+      r.insert(),
+      r.get('details', details),
+      r.get('listings/en-US/icon', images),
+      r.del(),
+      r.insert(),
+      r.get('details', details),
+      r.get('listings/en-US/icon', {}),
+      r.del(),
+    ]);
+    expect(await store.readIcon(PKG, 'h256')).toEqual({ kind: 'unchanged', key: 'h256' });
+    expect(await store.readIcon(PKG, null)).toEqual({ kind: 'none' });
+    ff.assertDone();
+  });
+});

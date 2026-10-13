@@ -4,9 +4,10 @@ import type { StoreAccountPublic, StoreAppRow } from '@/db/schema';
 import { db } from '@/lib/db';
 import { SNAPSHOT_SCHEMA } from '@/lib/domain/types';
 import type { AccountHealth, SnapshotError } from '@/lib/domain/types';
-import { log } from '@/lib/log';
+import { log, logError } from '@/lib/log';
 import { runtime } from '@/lib/runtime';
 import type { SchedulerCounts } from '@/lib/runtime';
+import { refreshIcons } from '@/lib/sync/icons';
 import { refreshApp } from '@/lib/sync/sync-app';
 
 /**
@@ -215,6 +216,17 @@ export async function runAll(opts: RunAllOptions = {}): Promise<SchedulerCounts>
   return total;
 }
 
+/** runAll, then the due app icons (sync.md §10); an icon failure never fails the cycle. */
+async function syncThenIcons(opts: RunAllOptions): Promise<SchedulerCounts> {
+  const counts = await runAll(opts);
+  try {
+    await refreshIcons({ now: opts.now });
+  } catch (e) {
+    logError(e, 'icon refresh failed');
+  }
+  return counts;
+}
+
 /** Scheduler-status wrapper: skips when a cycle is already running (the first-cycle timer is not croner-protected). */
 export async function runCycle(opts: RunAllOptions = {}): Promise<SchedulerCounts | null> {
   const rt = runtime();
@@ -224,7 +236,7 @@ export async function runCycle(opts: RunAllOptions = {}): Promise<SchedulerCount
   status.running = true;
   status.lastStart = now();
   try {
-    const cycle = runAll(opts);
+    const cycle = syncThenIcons(opts);
     status.cycle = cycle; // shutdown waits for it before closing the DB
     const counts = await cycle;
     status.lastCounts = counts;

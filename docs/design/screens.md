@@ -26,6 +26,7 @@ layout.tsx  globals.css                              root <html>, fonts, Tailwin
 (app)/audit/page.tsx                                 audit log
 (app)/health/page.tsx  actions.ts                    health (+ mock controls)
 api/health/route.ts                                  GET, unauthenticated liveness JSON
+icons/[storeAppId]/route.ts                          GET, cached app icon (session required; §6, ADR-0020)
 ```
 The release wizards live under `release/` (not under `apple/` and `google/`), so each work package owns one
 directory glob (work-breakdown.md). Every page and action calls `requireUser()` / `requireAdmin()` itself
@@ -257,3 +258,9 @@ Pages read `app_stats` only (via `queries.ts`); `STATS_ENABLED=false` hides ever
   bucket id field. The Apple replace-secret form says "Same Issuer ID required; the Key ID may change".
 - **Health**: a "Usage stats" system card (schedule, last and next run, last counts, stale apps).
 - **Audit log**: rows of the scheduler's setup calls show the actor "System".
+
+## 6. App icons (2026-10-13; ADR-0020)
+Dashboard Product column: a 32 px rounded icon left of the product name. It shows the Apple app's icon if one is
+cached, else the Google app's, else a blank tile. `<img src="/icons/<storeAppId>?v=<fetchedAt>">` is a plain
+`<img>`, not `next/image`, because the optimizer would fetch the cookie-protected route without the session. Data:
+`app_icons.fetched_at` via `queries.appViews` → `DashboardAppInput.iconUrl` → `DashboardRow.iconUrl`.

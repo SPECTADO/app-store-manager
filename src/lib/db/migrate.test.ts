@@ -6,7 +6,7 @@ import { db, openDatabase } from '@/lib/db';
 import { products, storeAccounts, storeApps } from '@/db/schema';
 import { pendingMigrationCount, runMigrations } from './migrate';
 
-const TABLES = ['app_stats', 'app_stats_daily', 'audit_log', 'invites', 'products', 'sessions', 'snapshots', 'store_accounts', 'store_apps', 'users'];
+const TABLES = ['app_icons', 'app_stats', 'app_stats_daily', 'audit_log', 'invites', 'products', 'sessions', 'snapshots', 'store_accounts', 'store_apps', 'users'];
 const INDEXES = [
   'app_stats_attempted_idx',
   'app_stats_daily_date_idx',
@@ -28,7 +28,7 @@ const INDEXES = [
 ];
 
 describe('migrations', () => {
-  it('the in-memory DB migrates to the 10 tables and indexes of db-schema.md + stats.md', () => {
+  it('the in-memory DB migrates to the 11 tables and indexes of db-schema.md + stats.md', () => {
     const database = createTestDb();
     const names = (type: string) =>
       (database.$client

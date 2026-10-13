@@ -1,5 +1,5 @@
 import { asc, eq } from 'drizzle-orm';
-import { appStats, products, snapshots, storeAccounts, storeApps } from '@/db/schema';
+import { appIcons, appStats, products, snapshots, storeAccounts, storeApps } from '@/db/schema';
 import type { SnapshotRow, StoreAppRow } from '@/db/schema';
 import { db } from '@/lib/db';
 import { type DashboardProductInput, type DashboardRow, buildDashboard } from '@/lib/domain/dashboard';
@@ -21,7 +21,12 @@ export interface ProductAppView {
   snapshot: SnapshotPick | null;
   /** usage stats from `app_stats` only (never a store call); `stats.enabled` is false when STATS_ENABLED is off */
   stats: StatsView;
+  /** cached store icon (`app_icons`), versioned by its download time; null = none yet */
+  iconUrl: string | null;
 }
+
+/** The icon route (app/icons/[storeAppId]/route.ts); `v` busts the browser cache when a new icon is downloaded. */
+export const iconUrl = (storeAppId: string, fetchedAt: Date) => `/icons/${encodeURIComponent(storeAppId)}?v=${fetchedAt.getTime()}`;
 
 export interface ProductView {
   id: string;
@@ -64,11 +69,14 @@ function appViews(now: number, productId?: string): { productId: string; view: P
         attemptedAt: appStats.attemptedAt,
       },
       statsAttempted: appStats.attemptedAt,
+      // set only while bytes are stored ('none' clears it; 'error' keeps the earlier icon)
+      iconFetchedAt: appIcons.fetchedAt,
     })
     .from(storeApps)
     .innerJoin(storeAccounts, eq(storeApps.storeAccountId, storeAccounts.id))
     .leftJoin(snapshots, eq(snapshots.storeAppId, storeApps.id))
     .leftJoin(appStats, eq(appStats.storeAppId, storeApps.id))
+    .leftJoin(appIcons, eq(appIcons.storeAppId, storeApps.id))
     .where(productId ? eq(storeApps.productId, productId) : undefined)
     .all();
   const statsEnabled = env().STATS_ENABLED;
@@ -82,6 +90,7 @@ function appViews(now: number, productId?: string): { productId: string; view: P
       snapshot: r.snapshotAttempted ? (r.snapshot as SnapshotPick) : null,
       // same for app_stats (attemptedAt is NOT NULL when a row exists); no row = "n/a · pending" (not_run)
       stats: statsView(r.statsAttempted ? (r.stats as StatsRowInput) : null, r.app.store, statsEnabled, now),
+      iconUrl: r.iconFetchedAt ? iconUrl(r.app.id, r.iconFetchedAt) : null,
     },
   }));
 }
@@ -106,6 +115,7 @@ export function getDashboard(now: number, opts: { attentionOnly?: boolean } = {}
           snapshot: view.snapshot,
           accountHealth: view.accountHealth,
           stats: view.stats,
+          iconUrl: view.iconUrl,
         })),
     }));
   return buildDashboard(inputs, now, opts);
@@ -130,3 +140,13 @@ export function hasAnyAccount(): boolean {
 
 export const APPLE_CONSOLE_URL = (appId: string) => `https://appstoreconnect.apple.com/apps/${encodeURIComponent(appId)}`;
 export const PLAY_CONSOLE_URL = 'https://play.google.com/console';
+
+/** Icon bytes for the icon route; null when none is stored. */
+export function getIcon(storeAppId: string): { contentType: string; bytes: Buffer } | null {
+  const row = db()
+    .select({ contentType: appIcons.contentType, bytes: appIcons.bytes })
+    .from(appIcons)
+    .where(eq(appIcons.storeAppId, storeAppId))
+    .get();
+  return row?.contentType && row.bytes ? { contentType: row.contentType, bytes: row.bytes } : null;
+}

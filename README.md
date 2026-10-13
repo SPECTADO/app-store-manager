@@ -32,7 +32,8 @@ Open <http://localhost:3000>, sign in as the bootstrap admin, then:
    validation as real keys. Do the same for a Google account (a generated service-account JSON).
 2. **New product**, then link an Apple app (picked from the account's app list) and a Google package
    (`com.acme.tickets`, `com.acme.scanner`, `com.acme.wallet` or `com.acme.kiosk` in mock mode).
-3. The dashboard fills from the first sync. TestFlight, Play tracks and both release wizards are on the product
+3. The dashboard fills from the first sync. App icons follow at the end of that sync cycle (Apple's icon if the
+   product has an iOS app, else Play's), and are refreshed daily (ADR-0020). TestFlight, Play tracks and both release wizards are on the product
    page. In mock mode a review takes `MOCK_REVIEW_SECONDS` per step (default 20 s); admins can also decide a
    review at once from **Health → Mock controls**.
 

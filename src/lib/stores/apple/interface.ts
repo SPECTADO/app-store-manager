@@ -1,4 +1,5 @@
 import type { ProgressFn } from '@/lib/stores/errors';
+import type { IconRead } from '@/lib/stores/icon';
 import type {
   AppleAppState,
   AppleAppSummary,
@@ -25,6 +26,11 @@ export interface AppleStore {
   readAppState(appId: string): Promise<AppleAppState>;
   /** wizard, always fresh */
   getReleaseContext(appId: string): Promise<AppleReleaseContext>;
+  /**
+   * Icon (ADR-0020): iconAssetToken of the newest processed iOS build (expired builds count). Downloads only when the
+   * template URL differs from `knownKey`. A 429 is never retried (the icon job skips the account).
+   */
+  readIcon(appId: string, knownKey: string | null): Promise<IconRead>;
   listGroupTesters(groupId: string): Promise<AppleTester[]>;
   /** internal-group precheck; null when no ASC user has that username */
   findAscUser(email: string): Promise<{ id: string; username: string } | null>;

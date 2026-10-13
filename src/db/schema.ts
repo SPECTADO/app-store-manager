@@ -1,4 +1,4 @@
-import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { blob, index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import type { StatsCursor, StatsReason } from '@/lib/domain/stats/types';
 import type { AccountHealth, AuditAction, SnapshotError, StoreSnapshot } from '@/lib/domain/types';
 
@@ -238,6 +238,19 @@ export const appStatsDaily = sqliteTable(
   ],
 );
 
+/** App icon cache (ADR-0020): the store icon bytes, served by /icons/[storeAppId]; refreshed daily by the sync cycle. */
+export const appIcons = sqliteTable('app_icons', {
+  storeAppId: text('store_app_id')
+    .primaryKey()
+    .references(() => storeApps.id, { onDelete: 'cascade' }),
+  status: text('status', { enum: ['ok', 'none', 'error'] }).notNull(), // last attempt; 'error' keeps earlier bytes
+  sourceKey: text('source_key'), // Apple iconAssetToken templateUrl | Play image sha256; a change triggers a download
+  contentType: text('content_type'), // sniffed: image/png | image/jpeg | image/webp
+  bytes: blob('bytes', { mode: 'buffer' }),
+  fetchedAt: ts('fetched_at'), // last download; the icon URL's cache-busting version
+  attemptedAt: ts('attempted_at').notNull(), // drives the 24 h (ok/none) or 1 h (error) refresh
+});
+
 export type UserRow = typeof users.$inferSelect;
 export type NewUserRow = typeof users.$inferInsert;
 export type SessionRow = typeof sessions.$inferSelect;
@@ -255,3 +268,4 @@ export type AppStatsRow = typeof appStats.$inferSelect;
 export type NewAppStatsRow = typeof appStats.$inferInsert;
 export type AppStatsDailyRow = typeof appStatsDaily.$inferSelect;
 export type NewAppStatsDailyRow = typeof appStatsDaily.$inferInsert;
+export type AppIconRow = typeof appIcons.$inferSelect;

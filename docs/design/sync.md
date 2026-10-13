@@ -227,3 +227,11 @@ No failure of one app blocks other apps or accounts. Errors never erase data. St
   id or a new secret clears the throttle of the account's apps.
 - `shutdown()` waits for the stats cycle and its in-flight runs; `stopScheduler()` stops the job and timers.
   Housekeeping also prunes `app_stats_daily` rows older than 400 days.
+
+## 10. App icons (2026-10-13; ADR-0020)
+`runCycle` runs `refreshIcons()` (`src/lib/sync/icons.ts`) after `runAll`, inside the same cycle promise, so
+shutdown waits for it. Due: an app with no `app_icons` row, `ok`/`none` attempted ≥ 24 h ago, or `error` attempted
+≥ 1 h ago. Accounts run one after another, and so do the apps inside each. A deferred Apple account is skipped, and
+`auth`/`rate_limited` stops the account for this run. Each app calls `readIcon(ref, sourceKey)` once. An icon
+download replaces the bytes and sets `fetched_at`; `none` clears them; `error` keeps them. Icon failures are only
+logged: they never change snapshots, account health or the cycle counts.

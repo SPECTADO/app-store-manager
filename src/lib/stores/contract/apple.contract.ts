@@ -5,6 +5,7 @@ import { isIsoDate } from '@/lib/domain/stats/dates';
 import type { AppleStore } from '@/lib/stores/apple/interface';
 import type { AppleBuild, AppleStatsRequest } from '@/lib/stores/apple/types';
 import { StoreError, type StoreErrorKind } from '@/lib/stores/errors';
+import { sniffImageType } from '@/lib/stores/icon';
 
 /**
  * AppleStore contract suite (testing.md §3). One definition, two runners: MOCK (always, mutations on) and LIVE
@@ -175,6 +176,15 @@ export function appleContract(name: string, setup: () => Promise<AppleContractCt
       const snap = classifyApple(state, { app: { id: 'contract' }, now: Date.parse('2026-10-12T10:00:00Z') });
       expect(snap.store).toBe('apple');
       expect(Array.isArray(snap.entries)).toBe(true);
+    });
+
+    it('readIcon returns a PNG/JPEG/WebP icon (or none), then unchanged for its key (ADR-0020)', async () => {
+      const first = await ctx.store.readIcon(ctx.appId, null);
+      if (first.kind === 'none') return;
+      expect(first.kind).toBe('icon');
+      if (first.kind !== 'icon') return;
+      expect(sniffImageType(first.icon.bytes)).toBe(first.icon.contentType);
+      expect(await ctx.store.readIcon(ctx.appId, first.icon.key)).toEqual({ kind: 'unchanged', key: first.icon.key });
     });
 
     it('getReleaseContext returns versions, submissions and builds', async () => {

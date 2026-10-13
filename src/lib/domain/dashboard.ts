@@ -80,6 +80,8 @@ export interface DashboardAppInput {
   accountHealth?: AccountHealth | null;
   /** usage stats view (stats.md §7); absent = no stats on this cell */
   stats?: StatsView | null;
+  /** cached store icon URL (ADR-0020); absent/null = none */
+  iconUrl?: string | null;
 }
 
 export interface DashboardProductInput {
@@ -117,6 +119,8 @@ export interface DashboardRow {
   apple: DashboardCell | null;
   google: DashboardCell | null;
   attention: number;
+  /** product icon: the Apple app's icon, else the Google app's; null = placeholder */
+  iconUrl: string | null;
 }
 
 /** Newest first: higher build number, then later `since`. */
@@ -177,7 +181,15 @@ export function buildDashboard(products: readonly DashboardProductInput[], now: 
     };
     const apple = cell('apple');
     const google = cell('google');
-    return { productId: p.id, name: p.name, apple, google, attention: (apple?.attention ?? 0) + (google?.attention ?? 0) };
+    const icon = (store: Store) => p.apps.find((a) => a.store === store)?.iconUrl ?? null;
+    return {
+      productId: p.id,
+      name: p.name,
+      apple,
+      google,
+      attention: (apple?.attention ?? 0) + (google?.attention ?? 0),
+      iconUrl: icon('apple') ?? icon('google'),
+    };
   });
   return rows
     .filter((r) => !opts.attentionOnly || r.attention > 0)

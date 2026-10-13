@@ -15,6 +15,7 @@ import type {
 } from '@/lib/stores/apple/types';
 import { type ProgressFn, StoreError, isStoreError } from '@/lib/stores/errors';
 import type { FetchLike } from '@/lib/stores/http';
+import { type IconRead, appleIconUrl, downloadIcon } from '@/lib/stores/icon';
 import {
   type GetOptions,
   type JsonApiDocument,
@@ -73,6 +74,11 @@ const releaseBuildsQuery = (appId: string) =>
   '&filter[processingState]=VALID&filter[expired]=false&filter[buildAudienceType]=APP_STORE_ELIGIBLE' +
   '&filter[preReleaseVersion.platform]=IOS&sort=-uploadedDate&limit=50&include=preReleaseVersion';
 
+/** readIcon (ADR-0020): the newest processed iOS build; expired builds keep their icon. */
+const iconBuildQuery = (appId: string) =>
+  qs`filter[app]=${appId}` +
+  '&filter[processingState]=VALID&filter[preReleaseVersion.platform]=IOS&sort=-uploadedDate&limit=1&fields[builds]=iconAssetToken';
+
 const OPEN_SUBMISSIONS_QUERY =
   'filter[platform]=IOS&filter[state]=READY_FOR_REVIEW,UNRESOLVED_ISSUES,WAITING_FOR_REVIEW,IN_REVIEW,CANCELING,COMPLETING' +
   '&include=items,appStoreVersionForReview';
@@ -114,6 +120,7 @@ const testerAttrs = z.object({ email: str, firstName: str, lastName: str, invite
 const stateAttrs = z.object({ state: str });
 const localizationAttrs = z.object({ locale: str, whatsNew: str });
 const appAttrs = z.object({ name: str, bundleId: str, sku: str });
+const iconAttrs = z.object({ iconAssetToken: z.object({ templateUrl: z.string() }).nullish() });
 const userAttrs = z.object({ username: str });
 const betaLocalizationAttrs = z.object({ locale: str, description: str, feedbackEmail: str });
 const reviewDetailAttrs = z.object({
@@ -393,6 +400,23 @@ export function createLiveAppleStore(opts: LiveAppleOptions): AppleStore {
         builds: normalizeBuilds(buildsDoc, op),
         hasLiveHistory: versions.some((v) => LIVE_HISTORY_STATES.includes(v.state)),
       };
+    },
+
+    async readIcon(appId, knownKey): Promise<IconRead> {
+      const op = 'readIcon';
+      const doc = await client.get(op, '/v1/builds', iconBuildQuery(appId), { retryRateLimit: false });
+      const build = doc.data[0];
+      const templateUrl = build ? attrs(iconAttrs, build, op).iconAssetToken?.templateUrl : undefined;
+      if (!templateUrl) return { kind: 'none' };
+      if (templateUrl === knownKey) return { kind: 'unchanged', key: templateUrl };
+      const icon = await downloadIcon(appleIconUrl(templateUrl), templateUrl, {
+        op,
+        store: 'apple',
+        fetch: opts.fetch,
+        sleep: opts.sleep,
+        random: opts.random,
+      });
+      return { kind: 'icon', icon };
     },
 
     async listGroupTesters(groupId) {

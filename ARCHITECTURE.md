@@ -127,6 +127,14 @@ croner STATS_CRON (UTC, protect) | boot catch-up +120 s (apps not attempted for 
 Pages: dashboard cell + product card ← app_stats via queries.ts → statsView (stale after 7 d) — never a store call
 ```
 
+## 5.2 Data flow: app icons ([ADR-0020](docs/adr/0020-app-icons-cached-locally.md), [sync](docs/design/sync.md) §10)
+```
+runCycle → runAll (above) → refreshIcons: apps with no icon, or ok/none ≥ 24 h, error ≥ 1 h (sequential)
+  → store.readIcon(ref, sourceKey)   Apple: newest VALID iOS build iconAssetToken · Google: E{details, listings/{lang}/icon}
+  → key changed: download (no auth, ≤ 2 MiB, PNG/JPEG/WebP sniffed) → upsert app_icons (bytes, fetched_at)
+Dashboard Product column ← <img src=/icons/<storeAppId>?v=<fetchedAt>> ← route handler (session required) ← app_icons
+```
+
 ## 6. Data flow: release actions
 Google production release (start or hotfix):
 ```

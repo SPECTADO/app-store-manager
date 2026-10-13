@@ -15,6 +15,7 @@ import type {
 } from '@/lib/stores/google/types';
 import { MOCK_BAD_GOOGLE_EMAIL_PREFIX, type MockGoogleApp, type MockWorld } from './fixture';
 import { createMockGoogleStatsMethods } from './google-stats';
+import { mockIconRead } from './icon';
 import { applyDue, schedulePlayReview, unschedule } from './transitions';
 import {
   type MockErrorInit,
@@ -183,6 +184,13 @@ export function createMockGoogleStore(opts: MockGoogleOptions): GoogleStore {
     async verifyPackage(pkg) {
       const w = begin('verifyPackage', [pkg]);
       await editSession(w, pkg, 'verifyPackage', async () => undefined);
+    },
+
+    async readIcon(pkg, knownKey) {
+      const op = 'readIcon';
+      const w = begin(op, [pkg]);
+      await editSession(w, pkg, op, (edit) => edit.call('images.list'));
+      return mockIconRead('google', pkg, knownKey);
     },
 
     async readAppState(pkg): Promise<GoogleAppState> {

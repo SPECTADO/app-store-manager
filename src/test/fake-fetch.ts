@@ -22,6 +22,8 @@ export interface FakeReply {
   status?: number;
   json?: unknown;
   text?: string;
+  /** binary body (downloads) */
+  bytes?: Uint8Array;
   headers?: Record<string, string>;
   /** reject the fetch instead (network failure / timeout) */
   error?: Error;
@@ -98,12 +100,14 @@ function matches(route: FakeRoute, req: RecordedRequest): boolean {
 function toResponse(reply: FakeReply): Response {
   const status = reply.status ?? 200;
   const headers = new Headers(reply.headers);
-  let body: string | null = null;
+  let body: string | Uint8Array<ArrayBuffer> | null = null;
   if (reply.json !== undefined) {
     body = JSON.stringify(reply.json);
     if (!headers.has('content-type')) headers.set('content-type', 'application/json');
   } else if (reply.text !== undefined) {
     body = reply.text;
+  } else if (reply.bytes !== undefined) {
+    body = new Uint8Array(reply.bytes);
   }
   // 204/205/304 must not carry a body
   return new Response(status === 204 || status === 205 || status === 304 ? null : body, { status, headers });

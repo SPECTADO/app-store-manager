@@ -5,6 +5,7 @@ import { isIsoDate, monthOf, playMonths, ptDate } from '@/lib/domain/stats/dates
 import type { GoogleStore } from '@/lib/stores/google/interface';
 import { releaseKey } from '@/lib/stores/google/plan-track-update';
 import { expectStoreError } from './apple.contract';
+import { sniffImageType } from '@/lib/stores/icon';
 
 /**
  * GoogleStore contract suite (testing.md §3). One definition, two runners: MOCK (always, mutations on) and LIVE
@@ -117,6 +118,15 @@ export function googleContract(name: string, setup: () => Promise<GoogleContract
       const releases = rc.tracks.flatMap((t) => t.releases);
       expect(rc.bundles.length + releases.length).toBeGreaterThan(0);
       expect(() => z.array(summarySchema).parse(rc.productionSummaries)).not.toThrow();
+    });
+
+    it('readIcon returns a PNG/JPEG/WebP icon (or none), then unchanged for its key (ADR-0020)', async () => {
+      const first = await ctx.store.readIcon(ctx.packageName, null);
+      if (first.kind === 'none') return;
+      expect(first.kind).toBe('icon');
+      if (first.kind !== 'icon') return;
+      expect(sniffImageType(first.icon.bytes)).toBe(first.icon.contentType);
+      expect(await ctx.store.readIcon(ctx.packageName, first.icon.key)).toEqual({ kind: 'unchanged', key: first.icon.key });
     });
 
     it('getTrackTesters returns googleGroups[]', async (t) => {
