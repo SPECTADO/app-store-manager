@@ -13,12 +13,22 @@ import { FormMessage } from '@/components/ui/form-message';
 import { Input } from '@/components/ui/input';
 import { SubmitButton } from '@/components/ui/submit-button';
 import { idleResult } from '@/lib/actions/result';
+import { BUCKET_HELP } from '@/lib/domain/stats/labels';
 import { AppleSecretFields, GoogleSecretField } from './secret-fields';
 
 type Fill = { apple: { issuerId: string; keyId: string; p8: string } | null; google: string | null };
 
 /** `mockMode` is decided by the server page; the fill action refuses in live mode regardless. */
-export function AccountForm({ store, mockMode }: { store: 'apple' | 'google'; mockMode: boolean }) {
+export function AccountForm({
+  store,
+  mockMode,
+  statsEnabled = true,
+}: {
+  store: 'apple' | 'google';
+  mockMode: boolean;
+  /** false (STATS_ENABLED=off) hides the bucket field */
+  statsEnabled?: boolean;
+}) {
   const [result, formAction] = useActionState(store === 'apple' ? createAppleAccountAction : createGoogleAccountAction, idleResult);
   const [fill, setFill] = useState<Fill>({ apple: null, google: null });
   const [fillError, setFillError] = useState<string | null>(null);
@@ -45,7 +55,21 @@ export function AccountForm({ store, mockMode }: { store: 'apple' | 'google'; mo
           {store === 'apple' ? (
             <AppleSecretFields errors={errors} idPrefix="apple" fill={fill.apple} />
           ) : (
-            <GoogleSecretField errors={errors} idPrefix="google" fill={fill.google} />
+            <>
+              <GoogleSecretField errors={errors} idPrefix="google" fill={fill.google} />
+              {statsEnabled ? (
+              <Field htmlFor="google-bucket" label="Cloud Storage bucket id (optional)" error={errors.gcsBucketId} hint={BUCKET_HELP}>
+                <Input
+                  id="google-bucket"
+                  name="gcsBucketId"
+                  placeholder="pubsite_prod_rev_0123456789"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="font-mono text-xs"
+                />
+              </Field>
+              ) : null}
+            </>
           )}
           <FormMessage result={result} />
           {fillError ? <p className="text-sm text-red-700">{fillError}</p> : null}

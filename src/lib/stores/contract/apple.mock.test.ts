@@ -1,7 +1,17 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { addDays } from '@/lib/domain/stats/dates';
 import type { AppleStore } from '@/lib/stores/apple/interface';
+import type { AppleReportOutcome, AppleStatsInput } from '@/lib/stores/apple/types';
 import { createMockAppleStore } from '@/lib/stores/mock/apple';
-import { FIXTURE_IDS, MOCK_BAD_APPLE_KEY_ID, type MockWorld, seedFixture } from '@/lib/stores/mock/fixture';
+import { MOCK_REPUBLISH_FACTOR, MOCK_REPUBLISH_FAULT } from '@/lib/stores/mock/apple-stats';
+import {
+  FIXTURE_IDS,
+  MOCK_BAD_APPLE_KEY_ID,
+  MOCK_STATS,
+  type MockWorld,
+  mockStatValue,
+  seedFixture,
+} from '@/lib/stores/mock/fixture';
 import { advanceReview } from '@/lib/stores/mock/transitions';
 import { createMockWorld, injectFault } from '@/lib/stores/mock/world';
 import { type FakeClock, createFakeClock } from '@/test/fake-clock';
@@ -20,6 +30,9 @@ appleContract('mock', async () => {
     manualGroupId: FIXTURE_IDS.appleGroups.ticketsQa,
     testerEmail: 'dave@acme.example',
     mutations: true,
+    statsSetup: true,
+    statsRecreate: true,
+    statsSetupAppId: APP.scanner,
   };
 });
 
@@ -347,5 +360,186 @@ describe('Apple mock rules and timed transitions (store-adapter.md §5)', () => 
       await expectStoreError(store.releaseVersion('asv-nope'), ['not_found']);
       await expectStoreError(store.removeSubmissionItem('rsi-nope'), ['not_found']);
     });
+  });
+});
+
+// ── usage stats (docs/design/stats.md §8) ──────────────────────────────────────────────────────────────────
+
+describe('Apple mock usage stats (stats.md §8)', () => {
+  let clock: FakeClock;
+  let world: MockWorld;
+  let store: AppleStore;
+  const HOUR = 3_600_000;
+  const DAY = 24 * HOUR;
+  /** FIXED_NOW = 2026-10-12T10:00Z: the 06:00 instance of 2026-10-12 exists */
+  const TODAY = '2026-10-12';
+
+  beforeEach(() => {
+    clock = createFakeClock();
+    world = createMockWorld(seedFixture(), { clock: clock.now, reviewDelayMs: DELAY });
+    store = createMockAppleStore({ credentials: { keyId: 'MOCK000001' }, world });
+  });
+
+  const ok = (o: AppleReportOutcome) => {
+    if ('error' in o) throw new Error(`unexpected report error: ${o.error.message}`);
+    return o;
+  };
+  async function fetchFor(appId: string, over: Partial<AppleStatsInput> = {}) {
+    const req = await store.findStatsRequest(appId);
+    if (!req) throw new Error('no request');
+    return store.fetchStats({ appId, requestId: req.id, reportIds: {}, seen: {}, ...over });
+  }
+  const value = (rows: { metric: string; date: string; value: number }[], metric: string, date: string) =>
+    rows.find((r) => r.metric === metric && r.date === date)?.value;
+
+  it('tickets: ONGOING request with 40 daily instances; reports picked by the observed names', async () => {
+    expect(await store.findStatsRequest(APP.tickets)).toEqual({ id: expect.any(String), stoppedDueToInactivity: false });
+    const r = await fetchFor(APP.tickets);
+    const dl = ok(r.reports.downloads);
+    const se = ok(r.reports.sessions);
+    expect(dl.reportId).toMatch(/^r12-/);
+    expect(se.reportId).toMatch(/^r25-/);
+    expect(dl.processed).toHaveLength(MOCK_STATS.historyDays);
+    expect(dl.processed.at(-1)?.processingDate).toBe(TODAY);
+    expect(dl.processed[0]?.processingDate).toBe(addDays(TODAY, -(MOCK_STATS.historyDays - 1)));
+    expect(r.rateLimit).toEqual({ limit: 3500, remaining: 3500 });
+  });
+
+  it('instance D holds D−2 final and D−1 provisional (−10 %); the next day replaces the provisional value', async () => {
+    const dl = ok((await fetchFor(APP.tickets)).reports.downloads);
+    const final = (date: string) => mockStatValue(APP.tickets, 'apple_first_time_downloads', date) ?? -1;
+    expect(value(dl.rows, 'apple_first_time_downloads', addDays(TODAY, -2))).toBe(final(addDays(TODAY, -2)));
+    expect(value(dl.rows, 'apple_first_time_downloads', addDays(TODAY, -1))).toBe(Math.round(final(addDays(TODAY, -1)) * 0.9));
+    expect(dl.rows.find((x) => x.date === addDays(TODAY, -1))?.processingDate).toBe(TODAY);
+    expect(dl.rows.some((x) => x.date === TODAY)).toBe(false);
+
+    clock.advance(DAY);
+    const next = ok(
+      (
+        await fetchFor(APP.tickets, {
+          reportIds: { downloads: dl.reportId },
+          seen: { downloads: Object.fromEntries(dl.processed.map((p) => [p.id, p.processingDate])) },
+        })
+      ).reports.downloads,
+    );
+    expect(next.processed.map((p) => p.processingDate)).toEqual([addDays(TODAY, 1)]);
+    expect(value(next.rows, 'apple_first_time_downloads', addDays(TODAY, -1))).toBe(final(addDays(TODAY, -1)));
+    expect(value(next.rows, 'apple_redownloads', TODAY)).toBe(
+      Math.round((mockStatValue(APP.tickets, 'apple_redownloads', TODAY) ?? -1) * 0.9),
+    );
+  });
+
+  it('a scheduled run before 06:00 UTC sees D−1 as the newest instance', async () => {
+    clock.set(`${TODAY}T04:30:00Z`);
+    const dl = ok((await fetchFor(APP.tickets)).reports.downloads);
+    expect(dl.processed.at(-1)?.processingDate).toBe(addDays(TODAY, -1));
+  });
+
+  it('incremental: seen ids are skipped and every downloaded instance is logged', async () => {
+    const first = ok((await fetchFor(APP.tickets, { maxInstances: 5 })).reports.downloads);
+    expect(first.processed).toHaveLength(5);
+    world.calls.length = 0;
+    const seen = { downloads: Object.fromEntries(first.processed.slice(0, 4).map((p) => [p.id, p.processingDate])) };
+    const second = ok((await fetchFor(APP.tickets, { maxInstances: 5, seen, reportIds: { downloads: first.reportId } })).reports.downloads);
+    expect(second.processed).toEqual(first.processed.slice(4));
+    const fetched = world.calls.filter((c) => c.op === 'fetchStats.instance' && c.args[0] === 'downloads');
+    expect(fetched.map((c) => c.args[1])).toEqual([first.processed[4]?.id]);
+  });
+
+  it('apple.instance.republish adds an instance with an existing processingDate and corrected values; it wins the Date', async () => {
+    const first = ok((await fetchFor(APP.tickets)).reports.downloads);
+    injectFault(world, { op: MOCK_REPUBLISH_FAULT, kind: 'unknown' });
+    const seen = { downloads: Object.fromEntries(first.processed.map((p) => [p.id, p.processingDate])) };
+    const r = await fetchFor(APP.tickets, { seen, reportIds: { downloads: first.reportId } });
+    const dl = ok(r.reports.downloads);
+    expect(dl.processed).toHaveLength(1);
+    expect(dl.processed[0]?.processingDate).toBe(TODAY);
+    expect(dl.processed[0]?.id).not.toBe(first.processed.at(-1)?.id);
+    expect((dl.processed[0]?.id ?? '') > (first.processed.at(-1)?.id ?? '')).toBe(true); // later in processing order
+    const final = mockStatValue(APP.tickets, 'apple_first_time_downloads', addDays(TODAY, -2)) ?? -1;
+    expect(value(dl.rows, 'apple_first_time_downloads', addDays(TODAY, -2))).toBe(Math.round(final * MOCK_REPUBLISH_FACTOR));
+    expect(ok(r.reports.sessions).processed.some((p) => p.id.includes('-r'))).toBe(true);
+    // consumed once
+    const again = ok((await fetchFor(APP.tickets, { seen: { downloads: { ...seen.downloads, [dl.processed[0]?.id ?? '']: TODAY } } })).reports.downloads);
+    expect(again.processed).toEqual([]);
+  });
+
+  it('a failing instance (fault fetchStats.instance) is skipped and not processed; 429 there fails the call', async () => {
+    injectFault(world, { op: 'fetchStats.instance', kind: 'unknown' });
+    const dl = ok((await fetchFor(APP.tickets, { maxInstances: 3 })).reports.downloads);
+    expect(dl.processed).toHaveLength(2);
+    injectFault(world, { op: 'fetchStats.instance', kind: 'rate_limited' });
+    await expectStoreError(fetchFor(APP.tickets, { maxInstances: 3 }), ['rate_limited']);
+  });
+
+  it('scanner: no request → POST creates one; collecting until 3 × reviewDelayMs, then daily instances', async () => {
+    expect(await store.findStatsRequest(APP.scanner)).toBeNull();
+    const req = await store.ensureStatsSetup(APP.scanner, null);
+    expect(req.stoppedDueToInactivity).toBe(false);
+    expect(await store.findStatsRequest(APP.scanner)).toEqual(req);
+    const empty = await fetchFor(APP.scanner);
+    expect(empty.reports).toMatchObject({ downloads: { rows: [], processed: [] }, sessions: { rows: [], processed: [] } });
+
+    clock.advance(MOCK_STATS.firstInstanceDelayReviews * DELAY);
+    const first = ok((await fetchFor(APP.scanner)).reports.downloads);
+    expect(first.processed.map((p) => p.processingDate)).toEqual([TODAY]);
+
+    clock.advance(2 * DAY);
+    const later = ok((await fetchFor(APP.scanner)).reports.downloads);
+    expect(later.processed.map((p) => p.processingDate)).toEqual([TODAY, addDays(TODAY, 1), addDays(TODAY, 2)]);
+  });
+
+  it('wallet: the POST is refused with the observed 403 body → permission', async () => {
+    const e = await expectStoreError(store.ensureStatsSetup(APP.wallet, null), ['permission']);
+    expect(e).toMatchObject({ code: 'FORBIDDEN_ERROR', httpStatus: 403, message: 'The API key in use does not allow this request' });
+    expect(await store.findStatsRequest(APP.wallet)).toBeNull();
+  });
+
+  it('promo: sessions below threshold → the sessions report has instances but no rows', async () => {
+    const r = await fetchFor(APP.promo, { maxInstances: 3 });
+    const se = ok(r.reports.sessions);
+    expect(se.processed).toHaveLength(3);
+    expect(se.rows).toEqual([]);
+    expect(ok(r.reports.downloads).rows.length).toBeGreaterThan(0);
+  });
+
+  it('kiosk: stopped due to inactivity → ensureStatsSetup recreates it with a new id', async () => {
+    const old = await store.findStatsRequest(APP.kiosk);
+    expect(old?.stoppedDueToInactivity).toBe(true);
+    const fresh = await store.ensureStatsSetup(APP.kiosk, old);
+    expect(fresh.id).not.toBe(old?.id);
+    expect(await store.findStatsRequest(APP.kiosk)).toEqual(fresh);
+    // the old request id is gone
+    await expectStoreError(store.fetchStats({ appId: APP.kiosk, requestId: old?.id ?? '', reportIds: {}, seen: {} }), ['not_found']);
+  });
+
+  it('a usable existing request → returned unchanged; a second POST without one → the existing request (409 path)', async () => {
+    const req = await store.findStatsRequest(APP.tickets);
+    await expect(store.ensureStatsSetup(APP.tickets, req)).resolves.toEqual(req);
+    await expect(store.ensureStatsSetup(APP.tickets, null)).resolves.toEqual(req);
+  });
+
+  it('cached report ids are honoured; a wrong cached id is resolved again', async () => {
+    const req = await store.findStatsRequest(APP.tickets);
+    const id = req?.id ?? '';
+    const r = await store.fetchStats({
+      appId: APP.tickets,
+      requestId: id,
+      reportIds: { downloads: `r12-${id}`, sessions: `r26-other` },
+      seen: {},
+      maxInstances: 1,
+    });
+    expect(ok(r.reports.downloads).reportId).toBe(`r12-${id}`);
+    expect(ok(r.reports.sessions).reportId).toBe(`r25-${id}`);
+  });
+
+  it('unknown app → not_found; wrong request id → not_found; bad key → auth; faults on the method name', async () => {
+    await expectStoreError(store.findStatsRequest('0000000000'), ['not_found']);
+    await expectStoreError(store.fetchStats({ appId: APP.tickets, requestId: 'nope', reportIds: {}, seen: {} }), ['not_found']);
+    const bad = createMockAppleStore({ credentials: { keyId: MOCK_BAD_APPLE_KEY_ID }, world });
+    await expectStoreError(bad.fetchStats({ appId: APP.tickets, requestId: 'x', reportIds: {}, seen: {} }), ['auth']);
+    injectFault(world, { op: 'apple:fetchStats', kind: 'rate_limited' });
+    await expectStoreError(fetchFor(APP.tickets), ['rate_limited']);
+    expect(world.calls.filter((c) => c.op === 'findStatsRequest').length).toBeGreaterThan(0);
   });
 });

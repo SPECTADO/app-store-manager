@@ -1,0 +1,11 @@
+{
+  "errors": [
+    {
+      "id": "3c0d1e2f-0000-4000-8000-00000000f403",
+      "status": "403",
+      "code": "FORBIDDEN_ERROR",
+      "title": "This request is forbidden for security reasons",
+      "detail": "The API key in use does not allow this request"
+    }
+  ]
+}

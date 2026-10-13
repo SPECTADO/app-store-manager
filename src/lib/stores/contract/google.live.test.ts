@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe } from 'vitest';
 import { z } from 'zod';
+import { decodeText } from '@/lib/domain/stats/decode';
+import { parseDelimited } from '@/lib/domain/stats/delimited';
 import { redact } from '@/lib/log';
 import { createLiveGoogleStore } from '@/lib/stores/google/live/adapter';
 import type { GoogleCredentials } from '@/lib/stores/google/types';
@@ -12,7 +14,8 @@ import { googleContract } from './google.contract';
 /**
  * LIVE runner of the GoogleStore contract (testing.md §3). Skips unless ./.local-credentials/google.json exists:
  *   { "serviceAccountPath": "<path to the service-account JSON, relative to the repo root>",
- *     "testPackage": "com.example.app", "scratchTrack": "<throwaway closed track, optional>" }
+ *     "testPackage": "com.example.app", "scratchTrack": "<throwaway closed track, optional>",
+ *     "gcsBucketId": "<pubsite_prod_rev_…, optional: enables the usage-stats cases>" }
  * Read-only by default; the mutation case also needs LIVE_MUTATIONS=1 and scratchTrack. Never touches production.
  * LIVE_RECORD=1 writes redacted response bodies to src/lib/stores/__fixtures__/live/ for fake-fetch fixtures.
  */
@@ -29,6 +32,11 @@ const localSchema = z.object({
     .min(1)
     .refine((t) => !/(^|:)production$/.test(t), 'scratchTrack must never be a production track')
     .optional(),
+  /** usage stats: the Play statistics bucket ('pubsite_prod_rev_<digits>'); the stats cases skip without it */
+  gcsBucketId: z
+    .string()
+    .regex(/^pubsite_prod_rev_\d+$/, 'gcsBucketId must look like pubsite_prod_rev_<digits>')
+    .optional(),
 });
 const serviceAccountSchema = z.object({ type: z.literal('service_account'), client_email: z.string().min(1), private_key: z.string().min(1) });
 
@@ -36,6 +44,7 @@ interface LiveConfig {
   credentials: GoogleCredentials;
   testPackage: string;
   scratchTrack?: string;
+  gcsBucketId?: string;
 }
 
 function loadConfig(): LiveConfig | null {
@@ -47,19 +56,51 @@ function loadConfig(): LiveConfig | null {
     credentials: { clientEmail: sa.client_email, serviceAccountJson },
     testPackage: local.testPackage,
     scratchTrack: local.scratchTrack,
+    gcsBucketId: local.gcsBucketId,
   };
 }
 
 const EMAIL = /[\w.+-]+@[\w-]+(\.[\w-]+)+/g;
 
-/** Wraps fetch to save each androidpublisher response body (emails replaced, secrets redacted). Token calls are never recorded. */
+/**
+ * The shape of a downloaded Play statistics file, not its numbers: size, leading bytes (BOM), detected encoding,
+ * delimiter, header and row count (docs/design/stats.md §9 "record real file shapes").
+ */
+async function recordStatsFile(res: Response, url: URL, n: number): Promise<void> {
+  const bytes = new Uint8Array(await res.clone().arrayBuffer());
+  const { text, encoding } = decodeText(bytes);
+  const table = parseDelimited(text);
+  const object = decodeURIComponent(url.pathname.split('/o/')[1] ?? '');
+  const record = {
+    object: object.replace(/installs_[^/]+?_(\d{6})_/, 'installs_<pkg>_$1_'),
+    status: res.status,
+    bytes: bytes.byteLength,
+    leadingBytesHex: Buffer.from(bytes.subarray(0, 4)).toString('hex'),
+    encoding,
+    delimiter: table.delimiter === '\t' ? 'tab' : 'comma',
+    header: table.header,
+    rows: table.rows.length,
+  };
+  const name = `google-stats-${String(n).padStart(3, '0')}-media-${object.split('/').pop() ?? 'object'}`;
+  writeFileSync(path.join(RECORD_DIR, `${name.replace(/[^\w.-]+/g, '_')}.json`), JSON.stringify(record, null, 2));
+}
+
+/**
+ * Wraps fetch to save each androidpublisher and Cloud Storage objects.list response body (emails replaced, secrets
+ * redacted) and the shape of each downloaded statistics file. Token calls are never recorded.
+ */
 function recordingFetch(): FetchLike {
   let n = 0;
   mkdirSync(RECORD_DIR, { recursive: true });
   return async (input, init) => {
     const res = await fetch(input, init);
     const url = new URL(input);
-    if (url.hostname !== 'androidpublisher.googleapis.com') return res;
+    if (url.hostname === 'storage.googleapis.com' && url.searchParams.get('alt') === 'media') {
+      n += 1;
+      await recordStatsFile(res, url, n);
+      return res;
+    }
+    if (url.hostname !== 'androidpublisher.googleapis.com' && url.hostname !== 'storage.googleapis.com') return res;
     n += 1;
     const text = await res.clone().text();
     let body: unknown = text;
@@ -100,6 +141,7 @@ describe.skipIf(!config)('LIVE Google Play (./.local-credentials/google.json)', 
       packageName: config.testPackage,
       scratchTrack: config.scratchTrack,
       mutations: process.env.LIVE_MUTATIONS === '1' && config.scratchTrack !== undefined,
+      stats: config.gcsBucketId ? { bucket: config.gcsBucketId, now: Date.now } : undefined,
     };
   });
 });

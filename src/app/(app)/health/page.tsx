@@ -14,7 +14,7 @@ export default async function HealthPage() {
   return (
     <div className="space-y-6">
       <h1 className="text-xl font-semibold">Health</h1>
-      <SystemCard system={report.system} now={now} />
+      <SystemCard system={report.system} stats={report.stats} now={now} />
       <AccountsTable accounts={report.accounts} now={now} />
       <AppsTable apps={report.apps} now={now} mockControls={actor.role === 'admin' && mockControlsEnabled()} />
     </div>

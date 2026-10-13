@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import { products, storeAccounts, storeApps } from '@/db/schema';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { appStats, products, storeAccounts, storeApps } from '@/db/schema';
 import { accountSecretAad, encryptSecret } from '@/lib/crypto/secretbox';
 import type { AppDb } from '@/lib/db';
 import { BUCKETS } from '@/lib/domain/types';
@@ -10,6 +10,7 @@ import { createMockWorld } from '@/lib/stores/mock/world';
 import { refreshApp } from '@/lib/sync/sync-app';
 import { createTestDb } from '@/test/db';
 import { createFakeClock } from '@/test/fake-clock';
+import { resetRuntime } from '@/lib/runtime';
 import { getDashboard, getProductView, hasAnyProduct } from './queries';
 
 let database: AppDb;
@@ -125,5 +126,56 @@ describe('getProductView', () => {
     expect(JSON.stringify(view)).not.toContain('"v1:');
     expect(getProductView('nope')).toBeNull();
     expect(hasAnyProduct()).toBe(true);
+  });
+});
+
+describe('usage stats join (stats.md §7)', () => {
+  const statsRow = (storeAppId: string, over: Partial<typeof appStats.$inferInsert> = {}) =>
+    database
+      .insert(appStats)
+      .values({
+        storeAppId,
+        status: 'ok',
+        downloads30d: 12345,
+        downloadsDays: 30,
+        downloadsAsOf: '2026-10-11',
+        redownloads30d: 5,
+        activeDevices: 400,
+        activeDays: 29,
+        activeAsOf: '2026-10-08',
+        source: 'apple_analytics',
+        computedAt: new Date(),
+        attemptedAt: new Date(),
+        ...over,
+      })
+      .run();
+
+  it('shows n/a pending (not_run) without a stats row and the stored numbers with one', () => {
+    const accounts = { apple: account('apple').id, google: account('google').id };
+    const l = link('Tickets', FIXTURE_IDS.apple.tickets, FIXTURE_IDS.google.tickets, accounts);
+    const now = Date.now();
+    let cell = getDashboard(now)[0];
+    expect(cell?.apple?.stats).toMatchObject({ enabled: true, status: 'pending', reason: 'not_run' });
+    expect(cell?.apple?.stats?.downloads.value).toBe('n/a');
+    if (l.apple) statsRow(l.apple.id);
+    cell = getDashboard(now)[0];
+    expect(cell?.apple?.stats).toMatchObject({ status: 'ok', redownloads: '5' });
+    expect(cell?.apple?.stats?.downloads).toMatchObject({ value: '12,345', asOfText: 'Oct 11' });
+    expect(cell?.apple?.stats?.active.daysNote).toBe('(29 of 30 days)');
+    expect(cell?.google?.stats?.reason).toBe('not_run');
+    expect(getProductView(l.product.id, now)?.apple?.stats.downloads.value).toBe('12,345');
+  });
+
+  it('marks the views disabled when STATS_ENABLED is off', () => {
+    vi.stubEnv('STATS_ENABLED', 'false');
+    try {
+      resetRuntime({ db: database });
+      const accounts = { apple: account('apple').id, google: account('google').id };
+      link('Tickets', FIXTURE_IDS.apple.tickets, null, accounts);
+      expect(getDashboard(Date.now())[0]?.apple?.stats?.enabled).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+      resetRuntime({ db: database });
+    }
   });
 });

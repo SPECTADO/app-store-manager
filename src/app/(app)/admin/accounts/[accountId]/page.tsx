@@ -2,12 +2,15 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { AccountActions } from '@/components/accounts/account-actions';
 import { HealthSummary } from '@/components/accounts/health-summary';
+import { AccountStatsCard } from '@/components/stats/account-stats-card';
+import { BucketForm } from '@/components/stats/bucket-form';
 import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { RelativeTime } from '@/components/ui/relative-time';
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table';
 import { requireAdmin } from '@/lib/auth/guards';
+import { env } from '@/lib/env';
 import { getAccount, listAppleAccountApps } from '@/lib/services/accounts';
 import { isStoreError, storeErrorMessage } from '@/lib/stores/errors';
 
@@ -108,6 +111,13 @@ export default async function AccountDetailPage({ params }: { params: Promise<{ 
             )}
           </CardBody>
         </Card>
+      ) : null}
+
+      {env().STATS_ENABLED ? (
+        <AccountStatsCard
+          store={account.store}
+          bucketForm={<BucketForm accountId={account.id} gcsBucketId={account.gcsBucketId ?? null} />}
+        />
       ) : null}
 
       <AccountActions

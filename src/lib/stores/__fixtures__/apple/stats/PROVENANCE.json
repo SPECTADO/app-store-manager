@@ -1,0 +1,42 @@
+{
+  "error-stats-forbidden.json": {
+    "kind": "observed",
+    "source": "Live POST /v1/analyticsReportRequests with a non-Admin team key (apple-analytics-reports.md \"Live observations\"); error id synthesized",
+    "date": "2026-10-13"
+  },
+  "reports-page.json": {
+    "kind": "observed",
+    "source": "Names and categories of GET /v1/analyticsReportRequests/{id}/reports?limit=200 (apple-analytics-reports.md \"Live observations\": ~190 reports in one page); ids r<n>-<requestId> shape observed; filler entries \"Synthesized Filler Report NNN\" and the request id synthesized",
+    "date": "2026-10-13"
+  },
+  "synth-app-downloads-standard.tsv": {
+    "kind": "synthesized",
+    "source": "App Downloads Standard columns from Apple docs (app-download); tab-delimited per Help; values invented",
+    "date": "2026-10-13"
+  },
+  "synth-app-sessions-standard.csv": {
+    "kind": "synthesized",
+    "source": "App Sessions Standard columns from Apple docs (app-sessions); comma-delimited with CRLF to cover the delimiter sniff; values invented",
+    "date": "2026-10-13"
+  },
+  "synth-instances.json": {
+    "kind": "synthesized",
+    "source": "JSON:API shape of GET /v1/analyticsReports/{id}/instances (OpenAPI 4.5.1); two instances share a processingDate",
+    "date": "2026-10-13"
+  },
+  "synth-report-requests-empty.json": {
+    "kind": "synthesized",
+    "source": "GET /v1/apps/{id}/analyticsReportRequests with no request (shape observed live 2026-10-13: empty data)",
+    "date": "2026-10-13"
+  },
+  "synth-report-requests.json": {
+    "kind": "synthesized",
+    "source": "GET /v1/apps/{id}/analyticsReportRequests?filter[accessType]=ONGOING, one ONGOING request (attributes as observed on the 201 body)",
+    "date": "2026-10-13"
+  },
+  "synth-segments.json": {
+    "kind": "synthesized",
+    "source": "GET /v1/analyticsReportInstances/{id}/segments (OpenAPI 4.5.1); checksum, size and URL are placeholders: tests build real ones with src/test/stats-fixtures.ts",
+    "date": "2026-10-13"
+  }
+}

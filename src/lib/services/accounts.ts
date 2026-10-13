@@ -1,7 +1,7 @@
-import { count, eq } from 'drizzle-orm';
+import { count, eq, inArray } from 'drizzle-orm';
 import { importPKCS8 } from 'jose';
 import { z } from 'zod';
-import { products, storeAccounts, storeApps } from '@/db/schema';
+import { appStats, products, storeAccounts, storeApps } from '@/db/schema';
 import type { StoreAccountPublic, StoreAccountRow } from '@/db/schema';
 import { GuardError } from '@/lib/actions/result';
 import { withAudit } from '@/lib/audit/audit';
@@ -67,14 +67,45 @@ export const googleSecretSchema = z
     return { clientEmail: parsed.data.client_email, serviceAccountJson: raw.trim() };
   });
 
+// ── Play statistics bucket (stats.md §6) ─────────────────────────────────────────────────────────────────
+
+const BUCKET_ID = /^pubsite_prod_rev_\d+$/;
+
+/**
+ * `pubsite_prod_rev_123…` or a Cloud Storage URI `gs://pubsite_prod_rev_123…/…` → the bucket id: trimmed, `gs://`
+ * stripped, kept up to the first `/`. Empty → null (clears the bucket).
+ */
+export function normalizeBucketId(raw: string): string | null {
+  let v = raw.trim();
+  if (v.toLowerCase().startsWith('gs://')) v = v.slice(5);
+  const slash = v.indexOf('/');
+  if (slash >= 0) v = v.slice(0, slash);
+  return v === '' ? null : v;
+}
+
+/** Optional bucket id: normalised, then `^pubsite_prod_rev_\d+$` (our convention) or null. */
+export const bucketIdSchema = z
+  .string()
+  .max(300, 'At most 300 characters')
+  .transform(normalizeBucketId)
+  .refine((v) => v === null || BUCKET_ID.test(v), {
+    message: 'Expected pubsite_prod_rev_<digits> (Play Console › Download reports › Copy Cloud Storage URI)',
+  });
+
 export const createAppleAccountSchema = appleSecretSchema.extend({ label });
-export const createGoogleAccountSchema = z.object({ label, secret: googleSecretSchema });
+export const createGoogleAccountSchema = z.object({
+  label,
+  secret: googleSecretSchema,
+  gcsBucketId: bucketIdSchema.optional().transform((v) => v ?? null),
+});
 export const accountLabelSchema = label;
 
 export type AppleAccountInput = z.infer<typeof createAppleAccountSchema>;
 export interface GoogleAccountInput {
   label: string;
   secret: GoogleCredentials;
+  /** normalised bucket id (bucketIdSchema) or null */
+  gcsBucketId?: string | null;
 }
 
 // ── Read models ────────────────────────────────────────────────────────────────────────────────────────────
@@ -87,6 +118,7 @@ export const accountPublicColumns = {
   issuerId: storeAccounts.issuerId,
   secretUpdatedAt: storeAccounts.secretUpdatedAt,
   health: storeAccounts.health,
+  gcsBucketId: storeAccounts.gcsBucketId,
   createdById: storeAccounts.createdById,
   createdAt: storeAccounts.createdAt,
   updatedAt: storeAccounts.updatedAt,
@@ -186,7 +218,7 @@ function writeHealth(accountId: string, update: (h: AccountHealth) => AccountHea
 
 // ── Mutations ──────────────────────────────────────────────────────────────────────────────────────────────
 
-const start = (actor: Actor, action: 'account.create' | 'account.secret_replace' | 'account.rename' | 'account.delete', target: string, extra: {
+const start = (actor: Actor, action: 'account.create' | 'account.secret_replace' | 'account.rename' | 'account.delete' | 'account.bucket_set', target: string, extra: {
   store?: Store;
   storeAccountId?: string;
   params?: Record<string, unknown>;
@@ -211,12 +243,13 @@ async function insertAccount(
   issuerId: string | null,
   payload: string,
   test: () => Promise<void>,
+  gcsBucketId: string | null = null,
 ): Promise<{ id: string }> {
   const id = crypto.randomUUID();
   await withAudit(
     start(actor, 'account.create', `${store === 'apple' ? 'Apple' : 'Google'} account "${labelText}"`, {
       store,
-      params: { store, label: labelText, keyIdentity, issuerId },
+      params: { store, label: labelText, keyIdentity, issuerId, ...(gcsBucketId ? { gcsBucketId } : {}) },
     }),
     async () => {
       assertUnique(store, labelText, keyIdentity);
@@ -233,6 +266,7 @@ async function insertAccount(
           secretEnc: encryptSecret(payload, accountSecretAad(id)),
           secretUpdatedAt: now,
           health: { lastOkAt: now.getTime() },
+          gcsBucketId: store === 'google' ? gcsBucketId : null,
           createdById: actor.id,
         })
         .run();
@@ -263,6 +297,7 @@ export function createGoogleAccount(actor: Actor, input: GoogleAccountInput): Pr
     null,
     input.secret.serviceAccountJson,
     () => registry.googleFromCredentials(input.secret).testConnection(),
+    input.gcsBucketId ?? null,
   );
 }
 
@@ -270,28 +305,38 @@ export type ReplaceSecretInput =
   | { store: 'apple'; issuerId: string; keyId: string; p8: string }
   | { store: 'google'; secret: GoogleCredentials };
 
-/** Same checks and test as create; the key identity must not change ("a different key is a different account"). */
+/**
+ * Same checks and test as create. Apple: any key of the same team (same Issuer ID) is accepted, so a key can be
+ * rotated to one with another role; the stored Key ID follows. Google: the service account email must not change.
+ */
 export async function replaceSecret(actor: Actor, accountId: string, input: ReplaceSecretInput): Promise<void> {
   const account = loadAccountRow(accountId);
   await withAudit(
     start(actor, 'account.secret_replace', `Account "${account.label}"`, {
       store: account.store,
       storeAccountId: account.id,
-      params: { store: account.store, keyIdentity: account.keyIdentity },
+      params: {
+        store: account.store,
+        keyIdentity: account.keyIdentity,
+        ...(input.store === 'apple' && input.keyId !== account.keyIdentity ? { newKeyIdentity: input.keyId } : {}),
+      },
     }),
     async () => {
       if (account.store !== input.store) throw new GuardError(`This is a ${account.store} account`);
       let payload: string;
       let issuerId: string | null = null;
+      let keyIdentity = account.keyIdentity;
       if (input.store === 'apple') {
-        if (input.keyId !== account.keyIdentity) {
+        if (input.issuerId !== account.issuerId) {
           throw new GuardError(
-            `The new key (${input.keyId}) is not the stored key (${account.keyIdentity}): a different key is a different account. Add it as a new account instead`,
+            `The new key belongs to another team (Issuer ID ${input.issuerId}, stored ${account.issuerId ?? 'unknown'}): a different team is a different account. Add it as a new account instead`,
           );
         }
+        if (input.keyId !== account.keyIdentity) assertUnique(account.store, account.label, input.keyId, account.id);
         await registry.appleFromCredentials({ issuerId: input.issuerId, keyId: input.keyId, p8: input.p8 }).testConnection();
         payload = JSON.stringify({ p8: input.p8 });
         issuerId = input.issuerId;
+        keyIdentity = input.keyId;
       } else {
         if (input.secret.clientEmail !== account.keyIdentity) {
           throw new GuardError(
@@ -312,12 +357,56 @@ export async function replaceSecret(actor: Actor, accountId: string, input: Repl
           secretUpdatedAt: updatedAt,
           updatedAt,
           health,
+          keyIdentity,
           ...(issuerId ? { issuerId } : {}),
         })
         .where(eq(storeAccounts.id, account.id))
         .run();
+      // a new key may unblock the stats setup: the admin can verify with "Refresh stats" at once
+      clearStatsThrottle(account.id);
     },
   );
+}
+
+/** Clears the 1 h "Refresh stats" throttle (app_stats.manualAt) of every app of the account (stats.md §5). */
+export function clearStatsThrottle(accountId: string): void {
+  const ids = db().select({ id: storeApps.id }).from(storeApps).where(eq(storeApps.storeAccountId, accountId)).all();
+  if (ids.length === 0) return;
+  db()
+    .update(appStats)
+    .set({ manualAt: null })
+    .where(
+      inArray(
+        appStats.storeAppId,
+        ids.map((r) => r.id),
+      ),
+    )
+    .run();
+}
+
+/**
+ * Sets or clears the Play statistics bucket of a Google account (stats.md §6), audited `account.bucket_set`
+ * `{ from, to }`. `raw` is normalised and validated (bucketIdSchema); empty clears. Clears the stats throttle of the
+ * account's apps.
+ */
+export async function setBucketId(actor: Actor, accountId: string, raw: string): Promise<{ bucketId: string | null }> {
+  const parsed = bucketIdSchema.safeParse(raw);
+  if (!parsed.success) throw parsed.error;
+  const to = parsed.data;
+  const account = loadAccountRow(accountId);
+  if (account.store !== 'google') throw new GuardError('Only Google accounts have a Cloud Storage bucket');
+  await withAudit(
+    start(actor, 'account.bucket_set', `Account "${account.label}"`, {
+      store: account.store,
+      storeAccountId: account.id,
+      params: { from: account.gcsBucketId ?? null, to },
+    }),
+    async () => {
+      db().update(storeAccounts).set({ gcsBucketId: to, updatedAt: new Date() }).where(eq(storeAccounts.id, account.id)).run();
+      clearStatsThrottle(account.id);
+    },
+  );
+  return { bucketId: to };
 }
 
 export async function renameAccount(actor: Actor, accountId: string, newLabel: string): Promise<void> {

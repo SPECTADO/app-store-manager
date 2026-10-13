@@ -157,3 +157,23 @@ pnpm lint            # eslint (next lint is removed in 16)
   (6752514794). Full read path also exercised through the services for all 14 apps of the team; see
   ARCHITECTURE.md §12. No mutation has been run against a real store yet; `LIVE_MUTATIONS=1` needs a dedicated
   `manualGroupId` (and `testerEmail`) in `.local-credentials/apple.json`.
+
+## 9. Usage stats tests (v1.1, 2026-10-13; [stats.md](stats.md) §9)
+- Unit: every pure module in `src/lib/domain/stats/` (dates, decode, delimited, apple-reports, play-installs,
+  aggregate, status, labels, present), plus `download.ts`, the S3 job/service tests with hand-built fake stores
+  (`stats-app.test.ts`, `stats-job.test.ts`, `services/stats.test.ts`), and UI render tests for every reason.
+- Adapter fake-fetch: `apple/live/stats.test.ts`, `google/live/{gcs,stats}.test.ts` (incl. the JWT scope claims).
+- Contract: stats cases in `apple.contract.ts` / `google.contract.ts`; MOCK always (incl. `ensureStatsSetup`), LIVE
+  Apple read-only unless `LIVE_STATS_SETUP=1` (POST only for an app without a request, never DELETE), LIVE Google
+  only with `gcsBucketId` in `.local-credentials/google.json`.
+- Fixtures under `src/lib/stores/__fixtures__/{apple,google}/stats/` with `PROVENANCE.json` (a test fails on any
+  unlisted file; `synth-` prefix = synthesized). `src/test/stats-fixtures.ts` gzips and re-encodes them at test time.
+- Flow 10 `tests/flows/10-usage-stats.flow.test.ts`: two Google accounts (`connectSecondGoogle`, distinct
+  client_email), every seed linked; bucket_missing → bucket set (normalised, audited) → all values and n/a
+  reasons, the System-actor setup audit (create, recreate, 403), no re-POST after a 403, the dashboard reads
+  without store calls, forbidden / missing bucket, +2 days → only unseen instances downloaded; the manual refresh
+  throttle through the server actions, member refresh allowed and bucket refused.
+- Grep guards (`tests/guards.test.ts`): no `Date.now`/`new Date()` in `domain/stats`, the storage scope only in
+  `gcs.ts`, no DB or audit value import in `stores/**`, `ensureStatsSetup(` only in `sync/stats-app.ts` inside the
+  audited call.
+- Live: see §8 and ARCHITECTURE.md §12 (the S5 live stats run is still open).

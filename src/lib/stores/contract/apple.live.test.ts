@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe } from 'vitest';
 import { z } from 'zod';
 import { createLiveAppleStore } from '@/lib/stores/apple/live/adapter';
-import { pathTemplate } from '@/lib/stores/apple/live/client';
+import { APPLE_API_BASE, pathTemplate } from '@/lib/stores/apple/live/client';
 import type { AppleCredentials } from '@/lib/stores/apple/types';
 import type { FetchLike } from '@/lib/stores/http';
 import { appleContract } from './apple.contract';
@@ -15,7 +15,12 @@ import { appleContract } from './apple.contract';
  *     "manualGroupId": "…" (optional), "testerEmail": "…" (optional) }
  * `p8Path` is resolved relative to ./.local-credentials/. Read-only by default; the build and tester round-trips
  * run only with LIVE_MUTATIONS=1 and a dedicated group (and tester email). It never touches App Store versions.
- * LIVE_RECORD=1 writes redacted response bodies to src/lib/stores/__fixtures__/apple/live-*.json.
+ * LIVE_RECORD=1 writes redacted response bodies to src/lib/stores/__fixtures__/apple/live-*.json (App Store Connect
+ * responses only: report segment downloads from pre-signed URLs are never recorded).
+ *
+ * Usage stats (docs/design/stats.md §9): findStatsRequest and fetchStats (a few instances) always run, read-only.
+ * ensureStatsSetup runs only with LIVE_STATS_SETUP=1 and then only POSTs for an app without a request (expected
+ * with a non-Admin key: permission). The live suite never DELETEs a report request.
  */
 
 const CREDS_DIR = path.resolve(process.cwd(), '.local-credentials');
@@ -59,7 +64,7 @@ function redactBody(value: unknown, key = ''): unknown {
 /** Real fetch; with LIVE_RECORD=1 also stores the redacted body per method + path template. */
 const liveFetch: FetchLike = async (input, init) => {
   const res = await fetch(input, init);
-  if (process.env.LIVE_RECORD === '1') {
+  if (process.env.LIVE_RECORD === '1' && new URL(input).origin === APPLE_API_BASE) {
     const text = await res.clone().text();
     let body: unknown = text;
     try {
@@ -89,6 +94,10 @@ describe.skipIf(!config)('AppleStore LIVE (./.local-credentials/apple.json)', { 
       manualGroupId: config.manualGroupId,
       testerEmail: config.testerEmail,
       mutations: process.env.LIVE_MUTATIONS === '1' && config.manualGroupId !== undefined,
+      statsSetup: process.env.LIVE_STATS_SETUP === '1',
+      // never DELETE + POST a live request
+      statsRecreate: false,
+      statsMaxInstances: 2,
     };
   });
 });

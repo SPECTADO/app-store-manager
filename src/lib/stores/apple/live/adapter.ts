@@ -27,6 +27,7 @@ import {
   seg,
 } from './client';
 import { unexpectedResponse } from './errors';
+import { createAppleStatsMethods } from './stats';
 
 /**
  * LIVE AppleStore over the App Store Connect API (store-adapter.md §1.1; every call is the documented method, path,
@@ -336,6 +337,8 @@ export function createLiveAppleStore(opts: LiveAppleOptions): AppleStore {
   }
 
   const store: AppleStore = {
+    ...createAppleStatsMethods(client, { fetch: opts.fetch, now: opts.now, sleep: opts.sleep, random: opts.random }),
+
     async testConnection() {
       await client.get('testConnection', '/v1/apps', 'limit=1');
     },

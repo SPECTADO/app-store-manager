@@ -22,6 +22,7 @@ import type {
 } from '@/lib/stores/google/types';
 import { type PlayClient, type TokenProvider, createPlayClient, seg } from './client';
 import { type EditHandle, editSession } from './edit-session';
+import { createPlayStatsMethods } from './stats';
 
 /**
  * LIVE GoogleStore over androidpublisher v3 (store-adapter.md §2.1). Built only by stores/registry.ts, which caches
@@ -36,6 +37,8 @@ export interface LiveGoogleOptions {
   fetch?: FetchLike;
   /** tests: replaces the google-auth-library JWT token fetch */
   tokenProvider?: TokenProvider;
+  /** tests: replaces the read-only Cloud Storage token fetch (GCS_READ_SCOPE) of the stats methods */
+  storageTokenProvider?: TokenProvider;
   /** tests: backoff sleep / jitter of GET retries */
   sleep?: (ms: number) => Promise<void>;
   random?: () => number;
@@ -256,6 +259,8 @@ export function createLiveGoogleStore(opts: LiveGoogleOptions): GoogleStore {
   }
 
   return {
+    ...createPlayStatsMethods(opts),
+
     async testConnection() {
       await client.accessToken('testConnection');
     },

@@ -1,0 +1,37 @@
+{
+  "synth-installs_com.acme.tickets_202609_country.csv": {
+    "kind": "synthesized",
+    "source": "Play statistics export installs CSV columns (Play Help 6135870) with a Country column; stored UTF-8, re-encoded UTF-16 at test time; values invented",
+    "date": "2026-10-13"
+  },
+  "synth-installs_com.acme.tickets_202609_overview.csv": {
+    "kind": "synthesized",
+    "source": "Play statistics export installs CSV columns (Play Help 6135870), overview variant (existence UNCONFIRMED); stored UTF-8; values invented",
+    "date": "2026-10-13"
+  },
+  "synth-gcs-error-403.json": {
+    "kind": "synthesized",
+    "source": "GCS JSON API error envelope (forbidden) for objects.list",
+    "date": "2026-10-13"
+  },
+  "synth-gcs-error-404.json": {
+    "kind": "synthesized",
+    "source": "GCS JSON API error envelope (bucket notFound)",
+    "date": "2026-10-13"
+  },
+  "synth-objects-list-country-only.json": {
+    "kind": "synthesized",
+    "source": "GCS objects.list with fields=items(name,generation,size): no overview file",
+    "date": "2026-10-13"
+  },
+  "synth-objects-list-empty.json": {
+    "kind": "synthesized",
+    "source": "GCS objects.list with fields=items(name,generation,size) and no matching objects (items omitted)",
+    "date": "2026-10-13"
+  },
+  "synth-objects-list.json": {
+    "kind": "synthesized",
+    "source": "GCS objects.list with fields=items(name,generation,size): every dimension file incl. overview",
+    "date": "2026-10-13"
+  }
+}

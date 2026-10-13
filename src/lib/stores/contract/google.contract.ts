@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { classifyGoogle } from '@/lib/domain/classify-google';
+import { isIsoDate, monthOf, playMonths, ptDate } from '@/lib/domain/stats/dates';
 import type { GoogleStore } from '@/lib/stores/google/interface';
 import { releaseKey } from '@/lib/stores/google/plan-track-update';
 import { expectStoreError } from './apple.contract';
@@ -22,7 +23,28 @@ export interface GoogleContractCtx {
   mutations: boolean;
   /** a package unknown to the account; default 'com.example.storemanager.unknown' */
   unknownPackage?: string;
+  /**
+   * Usage stats (docs/design/stats.md §9): the Play statistics bucket that holds `packageName`'s export. MOCK always;
+   * LIVE only when ./.local-credentials/google.json has `gcsBucketId`. Without it the stats cases skip.
+   */
+  stats?: { bucket: string; now: () => number };
 }
+
+const statsRowSchema = z.object({
+  metric: z.enum(['play_user_installs', 'play_active_devices']),
+  date: z.string().refine(isIsoDate, 'YYYY-MM-DD'),
+  value: z.number().int().nonnegative(),
+  processingDate: z.string().min(1),
+  source: z.enum(['play_overview', 'play_country']),
+});
+const statsMonthSchema = z.object({
+  month: z.string().regex(/^\d{6}$/),
+  object: z.string().min(1).nullable(),
+  file: z.enum(['overview', 'country']).nullable(),
+  generation: z.string().min(1).nullable(),
+  changed: z.boolean(),
+  rows: z.array(statsRowSchema),
+});
 
 const releaseSchema = z.object({
   name: z.string().nullable(),
@@ -126,6 +148,51 @@ export function googleContract(name: string, setup: () => Promise<GoogleContract
       const after = await ctx.store.readAppState(ctx.packageName);
       const releases = after.tracks.find((x) => x.track === track)?.releases ?? [];
       expect(releases.some((r) => r.status === 'draft' && r.versionCodes.includes(versionCode))).toBe(true);
+    });
+
+    it('fetchStats: one entry per requested month (same order), rows of valid dates and non-negative integers', async (t) => {
+      if (!ctx.stats) return t.skip('no Play statistics bucket configured (gcsBucketId)');
+      const months = playMonths(ptDate(ctx.stats.now()));
+      const pkg = ctx.packageName;
+      const first = await ctx.store.fetchStats({ pkg, bucket: ctx.stats.bucket, months, known: {} });
+      expect(first.months.map((m) => m.month)).toEqual(months);
+      for (const m of first.months) {
+        expect(() => statsMonthSchema.parse(m)).not.toThrow();
+        if (m.object === null) {
+          expect(m).toMatchObject({ file: null, generation: null, changed: false, rows: [] });
+          continue;
+        }
+        expect(m.object.startsWith(`stats/installs/installs_${pkg}_${m.month}_`)).toBe(true);
+        expect(m.changed).toBe(true); // nothing known yet
+        const source = m.file === 'overview' ? 'play_overview' : 'play_country';
+        for (const r of m.rows) {
+          expect(monthOf(r.date)).toBe(m.month);
+          expect(r.processingDate).toBe(m.generation);
+          expect(r.source).toBe(source);
+        }
+        if (m.file === 'country') expect(m.rows.some((r) => r.metric === 'play_active_devices')).toBe(false);
+        const dates = m.rows.filter((r) => r.metric === 'play_user_installs').map((r) => r.date);
+        expect(new Set(dates).size).toBe(dates.length); // one installs row per date (country rows summed)
+      }
+      expect(first.months.some((m) => m.rows.length > 0), 'the bucket holds an installs export of the test package').toBe(true);
+
+      // incremental: what was just ingested is not downloaded again
+      const known = Object.fromEntries(
+        first.months.flatMap((m) => (m.object && m.generation ? [[m.month, { object: m.object, generation: m.generation }]] : [])),
+      );
+      const second = await ctx.store.fetchStats({ pkg, bucket: ctx.stats.bucket, months, known });
+      for (const m of second.months) {
+        const before = first.months.find((x) => x.month === m.month);
+        if (m.object !== null && m.object === before?.object && m.generation === before.generation) {
+          expect(m).toMatchObject({ changed: false, rows: [] });
+        }
+      }
+    });
+
+    it('fetchStats with bad credentials → StoreError kind auth|permission', async (t) => {
+      if (!ctx.stats) return t.skip('no Play statistics bucket configured (gcsBucketId)');
+      const months = playMonths(ptDate(ctx.stats.now())).slice(0, 1);
+      await expectStoreError(ctx.badStore.fetchStats({ pkg: ctx.packageName, bucket: ctx.stats.bucket, months, known: {} }), ['auth', 'permission']);
     });
 
     it('bad credentials → StoreError kind auth|permission', async () => {

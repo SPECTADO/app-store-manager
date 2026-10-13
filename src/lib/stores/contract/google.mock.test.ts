@@ -23,6 +23,7 @@ googleContract('mock', async () => {
     scratchTrack: 'alpha',
     versionCode: '336',
     mutations: true,
+    stats: { bucket: 'pubsite_prod_rev_01234567890123456789', now: clock.now },
   };
 });
 

@@ -242,3 +242,18 @@ dependency on the scheduler. Used by the Docker `HEALTHCHECK`.
 - Client components carry some interactive state (the TestFlight "add to group" select fills the hidden
   `groupId`); the app expects JavaScript, while forms still post as plain server-action forms.
 - Dark mode was not built (optional).
+
+## 5. Usage stats UI (v1.1, 2026-10-13; [stats.md](stats.md) §7)
+Pages read `app_stats` only (via `queries.ts`); `STATS_ENABLED=false` hides every element below.
+- **Dashboard cell** (`components/stats/stats-lines.tsx` in `store-cell.tsx`): below "Pending review", two lines
+  with the exact labels and the number and "as of <date>", or "n/a" plus a short reason chip whose title is the
+  hint; no row yet → "n/a · pending".
+- **Product page**: a "Usage (last 30 days)" card per store (`StatsCard` in `store-pane.tsx`): both numbers with
+  info tooltips, as-of date, "(n of 30 days)" when partial, Apple "Redownloads (30d)", "computed … ago", the
+  status alert (needs_setup hint; admins get a link to the account page) and "Refresh stats" (admin and member,
+  `refreshStatsAction`; the throttle message comes from the guard).
+- **Account detail** (admin): a "Usage stats" card: Google bucket id form (`setBucketIdAction`, help text names
+  "View app information" set to Global), Apple the Admin-role note. The Google add-account form has an optional
+  bucket id field. The Apple replace-secret form says "Same Issuer ID required; the Key ID may change".
+- **Health**: a "Usage stats" system card (schedule, last and next run, last counts, stale apps).
+- **Audit log**: rows of the scheduler's setup calls show the actor "System".

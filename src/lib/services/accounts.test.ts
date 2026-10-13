@@ -10,14 +10,18 @@ import { insertAdmin } from '@/test/actors';
 import { createTestDb } from '@/test/db';
 import {
   appleSecretSchema,
+  bucketIdSchema,
   createAppleAccount,
+  createGoogleAccountSchema,
   createGoogleAccount,
   deleteAccount,
   getAccount,
   googleSecretSchema,
   listAccounts,
   renameAccount,
+  normalizeBucketId,
   replaceSecret,
+  setBucketId,
   testConnection,
 } from './accounts';
 
@@ -99,18 +103,41 @@ describe('replaceSecret', () => {
     const { id } = await createAppleAccount(admin, { label: 'Acme', ...first });
     const before = database.select().from(storeAccounts).get();
     const next = mockAppleCredentials();
-    await replaceSecret(admin, id, { store: 'apple', ...next });
+    await replaceSecret(admin, id, { store: 'apple', issuerId: first.issuerId, keyId: first.keyId, p8: next.p8 });
     const after = database.select().from(storeAccounts).get();
     expect(after?.secretUpdatedAt.getTime()).toBeGreaterThan(before?.secretUpdatedAt.getTime() ?? 0);
     expect(JSON.parse(decryptSecret(after?.secretEnc ?? '', accountSecretAad(id)))).toEqual({ p8: next.p8 });
     expect(audits().at(-1)).toMatchObject({ action: 'account.secret_replace', outcome: 'ok' });
   });
 
-  it('refuses a different key identity (Apple and Google) and keeps the old secret', async () => {
+  it('rotates an Apple key to a new Key ID of the same team and records both ids', async () => {
     const admin = insertAdmin(database);
-    const { id } = await createAppleAccount(admin, { label: 'Acme', ...mockAppleCredentials() });
+    const first = mockAppleCredentials();
+    const { id } = await createAppleAccount(admin, { label: 'Acme', ...first });
+    const next = mockAppleCredentials();
+    await replaceSecret(admin, id, { store: 'apple', issuerId: first.issuerId, keyId: 'ADMINKEY01', p8: next.p8 });
+    const row = database.select().from(storeAccounts).get();
+    expect(row?.keyIdentity).toBe('ADMINKEY01');
+    expect(row?.issuerId).toBe(first.issuerId);
+    expect(JSON.parse(decryptSecret(row?.secretEnc ?? '', accountSecretAad(id)))).toEqual({ p8: next.p8 });
+    expect(audits().at(-1)).toMatchObject({ action: 'account.secret_replace', outcome: 'ok' });
+    expect(getAccount(id)?.keyIdentity).toBe('ADMINKEY01');
+  });
+
+  it('refuses a Key ID already connected as another account', async () => {
+    const admin = insertAdmin(database);
+    const first = mockAppleCredentials();
+    const { id } = await createAppleAccount(admin, { label: 'Acme', ...first });
+    await createAppleAccount(admin, { label: 'Other', ...mockAppleCredentials(), keyId: 'TAKENKEY01' });
+    await expect(replaceSecret(admin, id, { store: 'apple', issuerId: first.issuerId, keyId: 'TAKENKEY01', p8: first.p8 })).rejects.toThrow(/already connected/);
+  });
+
+  it('refuses another team (Apple) or another service account (Google) and keeps the old secret', async () => {
+    const admin = insertAdmin(database);
+    const first = mockAppleCredentials();
+    const { id } = await createAppleAccount(admin, { label: 'Acme', ...first });
     const before = database.select().from(storeAccounts).get()?.secretEnc;
-    await expect(replaceSecret(admin, id, { store: 'apple', ...mockAppleCredentials(), keyId: 'OTHERKEY01' })).rejects.toThrow(/different key is a different account/);
+    await expect(replaceSecret(admin, id, { store: 'apple', ...mockAppleCredentials(), keyId: first.keyId })).rejects.toThrow(/different team is a different account/);
     expect(database.select().from(storeAccounts).get()?.secretEnc).toBe(before);
     expect(audits().at(-1)).toMatchObject({ outcome: 'error', errorKind: 'guard' });
 
@@ -168,5 +195,46 @@ describe('read models never carry the secret (security.md §2)', () => {
       expect(json).not.toContain(needle);
     }
     expect(listAccounts()[0]).not.toHaveProperty('secretEnc');
+  });
+});
+
+describe('Play statistics bucket (stats.md §6)', () => {
+  it('normalises a bucket id or a gs:// URI and validates pubsite_prod_rev_<digits>', () => {
+    expect(normalizeBucketId('  pubsite_prod_rev_0123 ')).toBe('pubsite_prod_rev_0123');
+    expect(normalizeBucketId('gs://pubsite_prod_rev_0123/stats/installs/')).toBe('pubsite_prod_rev_0123');
+    expect(normalizeBucketId('GS://pubsite_prod_rev_9')).toBe('pubsite_prod_rev_9');
+    expect(normalizeBucketId('   ')).toBeNull();
+    expect(bucketIdSchema.parse('gs://pubsite_prod_rev_1/x')).toBe('pubsite_prod_rev_1');
+    expect(bucketIdSchema.parse('')).toBeNull();
+    for (const bad of ['pubsite_prod_rev_', 'pubsite_prod_rev_12a', 'my-bucket', 'gs://other/pubsite_prod_rev_1']) {
+      expect(bucketIdSchema.safeParse(bad).success).toBe(false);
+    }
+  });
+
+  it('create: the bucket is optional on the Google form, normalised and audited', async () => {
+    const admin = insertAdmin(database);
+    const g = mockGoogleCredentials();
+    const parsed = await createGoogleAccountSchema.parseAsync({ label: 'Play', secret: g.serviceAccountJson, gcsBucketId: 'gs://pubsite_prod_rev_5/' });
+    expect(parsed.gcsBucketId).toBe('pubsite_prod_rev_5');
+    expect((await createGoogleAccountSchema.parseAsync({ label: 'P', secret: g.serviceAccountJson })).gcsBucketId).toBeNull();
+    const { id } = await createGoogleAccount(admin, parsed);
+    expect(getAccount(id)?.gcsBucketId).toBe('pubsite_prod_rev_5');
+    expect(audits().at(-1)).toMatchObject({ action: 'account.create', params: { gcsBucketId: 'pubsite_prod_rev_5' } });
+  });
+
+  it('setBucketId: sets, clears, audits { from, to }; refused for Apple and for an invalid id', async () => {
+    const admin = insertAdmin(database);
+    const { id } = await createGoogleAccount(admin, { label: 'Play', secret: mockGoogleCredentials() });
+    expect(await setBucketId(admin, id, 'gs://pubsite_prod_rev_77/stats')).toEqual({ bucketId: 'pubsite_prod_rev_77' });
+    expect(listAccounts()[0]?.gcsBucketId).toBe('pubsite_prod_rev_77');
+    await setBucketId(admin, id, '');
+    expect(getAccount(id)?.gcsBucketId).toBeNull();
+    expect(audits().filter((a) => a.action === 'account.bucket_set')).toMatchObject([
+      { outcome: 'ok', storeAccountId: id, params: { from: null, to: 'pubsite_prod_rev_77' } },
+      { outcome: 'ok', params: { from: 'pubsite_prod_rev_77', to: null } },
+    ]);
+    await expect(setBucketId(admin, id, 'nope')).rejects.toThrow();
+    const apple = await createAppleAccount(admin, { label: 'Acme', ...mockAppleCredentials() });
+    await expect(setBucketId(admin, apple.id, 'pubsite_prod_rev_1')).rejects.toThrow('Only Google accounts');
   });
 });

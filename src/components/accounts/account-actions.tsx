@@ -14,6 +14,7 @@ import { FormMessage } from '@/components/ui/form-message';
 import { Input } from '@/components/ui/input';
 import { SubmitButton } from '@/components/ui/submit-button';
 import { idleResult } from '@/lib/actions/result';
+import { APPLE_REPLACE_KEY_NOTE } from '@/lib/domain/stats/labels';
 import { AppleSecretFields, GoogleSecretField } from './secret-fields';
 
 export interface AccountActionsProps {
@@ -63,11 +64,15 @@ export function AccountActions({ accountId, store, label, keyIdentity, linkedApp
             fields={{ accountId }}
           >
             <p>
-              The new key must be the same key identity (<code className="font-mono text-xs">{keyIdentity}</code>): a different key is a
-              different account. The connection is tested before anything is stored.
+              {store === 'apple'
+                ? `${APPLE_REPLACE_KEY_NOTE}. `
+                : 'The new JSON must be for the same service account ('}
+              {store === 'google' ? <code className="font-mono text-xs">{keyIdentity}</code> : null}
+              {store === 'google' ? '). ' : ''}
+              The connection is tested before anything is stored.
             </p>
             {store === 'apple' ? (
-              <AppleSecretFields errors={replaceErrors} idPrefix="replace" fixedKeyId={keyIdentity} />
+              <AppleSecretFields errors={replaceErrors} idPrefix="replace" initialKeyId={keyIdentity} />
             ) : (
               <GoogleSecretField errors={replaceErrors} idPrefix="replace" />
             )}

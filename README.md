@@ -7,6 +7,8 @@ through review to the public. Every store mutation is recorded in an audit log.
 - One Next.js 16 process (App Router, server actions) with SQLite on a volume, in one Docker image.
 - Store secrets are AES-256-GCM encrypted with a master key from the environment and are write-only.
 - A background sync refreshes every linked app every 10 minutes; pages read the cached snapshots.
+- Once a day it also collects 30-day usage stats per app (downloads/installs and active devices); see
+  [Usage stats](#usage-stats).
 - `STORE_MODE=mock` runs everything against deterministic in-memory stores, with no credentials at all.
 
 Design and decisions: [ARCHITECTURE.md](ARCHITECTURE.md), [docs/design](docs/design), [docs/adr](docs/adr).
@@ -52,9 +54,50 @@ All variables are validated at boot (`src/lib/env.ts`); the process refuses to s
 | `TRUST_PROXY` | no | `false` | Take the client IP from `X-Forwarded-For` for login throttling. Only behind a proxy you control. |
 | `SYNC_ENABLED` / `SYNC_INTERVAL_MINUTES` | no | `true` / `10` | Background sync. |
 | `MOCK_REVIEW_SECONDS` | no | `20` | Mock mode: duration of each simulated review step. |
+| `STATS_ENABLED` | no | `true` | Daily usage-stats job and all stats UI. `false` hides the stats and stops the job. |
+| `STATS_CRON` | no | `30 4 * * *` | When the stats job runs: a 5-field cron expression, in UTC. |
 | `LOG_LEVEL` | no | `info` | `debug`, `info`, `warn`, `error` or `silent`. JSON lines on stdout; secrets are redacted. |
 
 No session secret exists: sessions are random tokens stored hashed in the database (ADR-0008).
+
+## Usage stats
+
+Per linked app the dashboard and the product page show two numbers, each with an "as of" date and a tooltip
+that states exactly what is counted. Apple and Google figures are never added together.
+
+| Store | Label | What it is | Lag |
+|---|---|---|---|
+| Apple | Downloads (30d) | First-time downloads over the last 30 complete days (UTC), from the Analytics Reports "App Downloads Standard" daily report. Redownloads are shown separately on the product page. | ~2 days |
+| Apple | Avg. daily active devices (30d) | Average per day of the "Unique Devices" in "App Sessions Standard". Only users who share analytics are counted, so this undercounts. n/a below Apple's 5-device threshold. | ~5 days |
+| Google | Installs (30d) | Sum of "Daily User Installs" over the last 30 dates of the Play statistics export (Pacific Time). | 3 to 7 days |
+| Google | Active devices (30d) | "Installs on active devices" on the newest date of the export (overview file only). | up to 7 days |
+
+The job runs once a day (`STATS_CRON`, default 04:30 UTC), plus a catch-up 2 minutes after boot for apps not
+refreshed in the last 24 hours. Pages only read the stored values. "Refresh stats" on the product page (admins
+and members) runs one app at once, at most once per hour per app. A missing number shows "n/a" with the reason
+(pending, setup needed, error, below threshold, not in export); values older than 7 days are marked stale.
+
+Setup:
+- **Apple: an Admin-role key once per app.** The tool creates one ONGOING analytics report request per app
+  (`POST /v1/analyticsReportRequests`), which only an **Admin** key may do. With the usual App Manager key the
+  app shows "setup needed: the API key needs the Admin role" and the job does not retry until the secret
+  changes. To set it up, **Replace secret** on the Apple account with an Admin key of the **same Issuer ID**
+  (the Key ID may change) and click "Refresh stats" on each app. Reading the reports afterwards needs the
+  **Admin, Sales and Reports, or Finance** role (Apple's documented list; App Manager is not in it). If you
+  switch back to an App Manager key, the daily job shows "setup needed: the API key cannot read analytics
+  reports" and Apple stats stay n/a, so keep a key with one of those roles for stats. Data arrives 1 to 2 days
+  after the request is created; until then the app shows "pending". The scheduler's setup calls are in the audit log
+  with the actor "System".
+- **Google: the bucket id per Play account.** In Play Console › Download reports › Statistics, use "Copy Cloud
+  Storage URI" and paste it into the account page (admin) or the add-account form: `gs://pubsite_prod_rev_…/…`
+  or the bare `pubsite_prod_rev_<digits>` id. The service account needs the Play Console permission **"View app
+  information" set to Global** (account level, not per app), or the bucket listing fails with "setup needed".
+  The tool reads the bucket with a second token limited to the read-only Cloud Storage scope
+  (`devstorage.read_only`); the Play API token keeps only the `androidpublisher` scope.
+- **Mock mode** produces deterministic stats for every seed, including each n/a case (e.g. `pubsite_prod_rev_403`
+  and `pubsite_prod_rev_404` act as a forbidden and a missing bucket).
+
+Details: [docs/design/stats.md](docs/design/stats.md), ADR-0018 and ADR-0019.
 
 ## Deployment notes
 
@@ -93,14 +136,16 @@ No session secret exists: sessions are random tokens stored hashed in the databa
 There is no recovery: the store secrets cannot be decrypted without it. Everything else keeps working
 (users, products, audit log, the last snapshots). The health page counts the accounts whose secret does not
 match the current key, and those accounts fail to sync with an `auth` error. Set a new key, then open each
-store account and **Replace secret** with the original `.p8` / service-account JSON (the Key ID or
-`client_email` must stay the same). Each secret records a fingerprint of the key that encrypted it, so a
+store account and **Replace secret** with the original `.p8` / service-account JSON (Apple: any key of the same team, so the Key ID may change; Google: the same
+`client_email`). Each secret records a fingerprint of the key that encrypted it, so a
 mismatch is detected instead of producing garbage.
 
 ## Store roles (least privilege)
 
 - **Apple:** create a team API key (Users and Access → Integrations) with the **App Manager** role. It covers
-  TestFlight, submission and release. Whether release requests and phased-release changes work under App Manager
+  TestFlight, submission and release. Usage stats need more: an **Admin** key once per app to create the
+  analytics report request, and the Admin, Sales and Reports, or Finance role to read the reports every day
+  (App Manager alone cannot; see [Usage stats](#usage-stats)). Whether release requests and phased-release changes work under App Manager
   is checked by the live contract run. Adding a tester to an internal group needs the email to be an App Store
   Connect user; the app checks this first when the key may read users and skips the check otherwise. Never use an
   Account Holder key.
@@ -124,10 +169,12 @@ Real keys never go into chat, the repo or the image. For the live contract tests
 `./.local-credentials/google.json`
 ```json
 { "serviceAccountPath": ".local-credentials/play-service-account.json", "testPackage": "com.example.app",
-  "scratchTrack": "optional: a closed testing track the mutation test may write to" }
+  "scratchTrack": "optional: a closed testing track the mutation test may write to",
+  "gcsBucketId": "optional: pubsite_prod_rev_…, enables the usage-stats cases" }
 ```
 `serviceAccountPath` is relative to the repo root. The live suites never touch production tracks or App Store
-versions; mutations run only with `LIVE_MUTATIONS=1` and the optional ids above.
+versions; mutations run only with `LIVE_MUTATIONS=1` and the optional ids above. The Apple usage-stats cases
+read only; `LIVE_STATS_SETUP=1` lets them POST a report request for a test app that has none (never a DELETE).
 
 ## Development
 

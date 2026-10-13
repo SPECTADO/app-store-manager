@@ -1,0 +1,85 @@
+{
+  "data": [
+    {
+      "type": "analyticsReportInstances",
+      "id": "inst-1009",
+      "attributes": {
+        "granularity": "DAILY",
+        "processingDate": "2026-10-09"
+      },
+      "relationships": {
+        "segments": {
+          "links": {
+            "related": "https://api.appstoreconnect.apple.com/v1/analyticsReportInstances/inst-1009/segments"
+          }
+        }
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/analyticsReportInstances/inst-1009"
+      }
+    },
+    {
+      "type": "analyticsReportInstances",
+      "id": "inst-1010a",
+      "attributes": {
+        "granularity": "DAILY",
+        "processingDate": "2026-10-10"
+      },
+      "relationships": {
+        "segments": {
+          "links": {
+            "related": "https://api.appstoreconnect.apple.com/v1/analyticsReportInstances/inst-1010a/segments"
+          }
+        }
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/analyticsReportInstances/inst-1010a"
+      }
+    },
+    {
+      "type": "analyticsReportInstances",
+      "id": "inst-1010b",
+      "attributes": {
+        "granularity": "DAILY",
+        "processingDate": "2026-10-10"
+      },
+      "relationships": {
+        "segments": {
+          "links": {
+            "related": "https://api.appstoreconnect.apple.com/v1/analyticsReportInstances/inst-1010b/segments"
+          }
+        }
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/analyticsReportInstances/inst-1010b"
+      }
+    },
+    {
+      "type": "analyticsReportInstances",
+      "id": "inst-1011",
+      "attributes": {
+        "granularity": "DAILY",
+        "processingDate": "2026-10-11"
+      },
+      "relationships": {
+        "segments": {
+          "links": {
+            "related": "https://api.appstoreconnect.apple.com/v1/analyticsReportInstances/inst-1011/segments"
+          }
+        }
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/analyticsReportInstances/inst-1011"
+      }
+    }
+  ],
+  "links": {
+    "self": "https://api.appstoreconnect.apple.com/v1/analyticsReports/r12-7d2f1b80-5c3e-4a8e-9a51-3c0d1e2f4a6b/instances?filter%5Bgranularity%5D=DAILY&limit=200"
+  },
+  "meta": {
+    "paging": {
+      "total": 4,
+      "limit": 200
+    }
+  }
+}

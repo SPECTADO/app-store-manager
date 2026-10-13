@@ -1,4 +1,5 @@
 import type { SnapshotRow } from '@/db/schema';
+import type { StatsView } from './stats/present';
 import type { AccountHealth, Bucket, PlayReleaseStage, SnapshotEntry, Store, StoreSnapshot } from './types';
 
 /**
@@ -77,6 +78,8 @@ export interface DashboardAppInput {
   snapshot: DashboardSnapshot | null;
   /** Apple account deferral (sync.md §6); optional */
   accountHealth?: AccountHealth | null;
+  /** usage stats view (stats.md §7); absent = no stats on this cell */
+  stats?: StatsView | null;
 }
 
 export interface DashboardProductInput {
@@ -104,6 +107,8 @@ export interface DashboardCell {
   reviewStateKnown: boolean;
   freshness: Freshness;
   snapshot: DashboardSnapshot | null;
+  /** usage stats (null = none to show; `enabled: false` hides them too) */
+  stats: StatsView | null;
 }
 
 export interface DashboardRow {
@@ -154,6 +159,7 @@ export function dashboardCell(app: DashboardAppInput, now: number): DashboardCel
     reviewStateKnown: data?.google?.reviewStateKnown ?? true,
     freshness: freshness(app.snapshot, now, app.accountHealth ?? null),
     snapshot: app.snapshot,
+    stats: app.stats ?? null,
   };
 }
 

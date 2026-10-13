@@ -3,15 +3,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { auditLog } from '@/db/schema';
 import { GuardError } from '@/lib/actions/result';
 import type { AppDb } from '@/lib/db';
+import type { Actor } from '@/lib/domain/types';
 import { StoreError } from '@/lib/stores/errors';
 import { insertAdmin } from '@/test/actors';
 import { createTestDb } from '@/test/db';
 import { createFakeClock } from '@/test/fake-clock';
-import { INTERRUPTED_MESSAGE, type AuditStart, recordAudit, sweepInterrupted, withAudit } from './audit';
+import { INTERRUPTED_MESSAGE, SYSTEM_ACTOR, type AuditStart, isSystemActor, recordAudit, sweepInterrupted, withAudit } from './audit';
 import { AUDIT_PARAM_KEYS, filterParams } from './params';
 
 let database: AppDb;
-let start: AuditStart;
+let start: AuditStart & { actor: Actor };
 const rows = () => database.select().from(auditLog).all();
 
 beforeEach(() => {
@@ -94,6 +95,27 @@ describe('withAudit', () => {
     expect(Buffer.byteLength(rows()[1]?.errorMessage ?? '')).toBeLessThanOrEqual(4096);
   });
 
+  it('records the scheduler as SYSTEM_ACTOR: userId null, userEmail "system (scheduler)" (stats.md §6)', async () => {
+    const setup: AuditStart = {
+      actor: SYSTEM_ACTOR,
+      action: 'apple.stats.setup',
+      target: 'Acme Tickets · Apple usage stats',
+      store: 'apple',
+      params: { appId: '1500000001', mode: 'create', trigger: 'schedule', url: 'https://x' },
+    };
+    await withAudit(setup, async () => undefined);
+    expect(rows()[0]).toMatchObject({
+      outcome: 'ok',
+      userId: null,
+      userEmail: 'system (scheduler)',
+      action: 'apple.stats.setup',
+      params: { appId: '1500000001', mode: 'create', trigger: 'schedule' },
+    });
+    expect(isSystemActor(SYSTEM_ACTOR)).toBe(true);
+    expect(isSystemActor(start.actor)).toBe(false);
+    expect(Object.isFrozen(SYSTEM_ACTOR)).toBe(true);
+  });
+
   it('does not call fn when the pending row cannot be written', async () => {
     const fn = vi.fn(async () => 1);
     await expect(withAudit({ ...start, actor: { ...start.actor, id: 'missing-user' } }, fn)).rejects.toThrow();
@@ -136,7 +158,7 @@ describe('recordAudit and sweep', () => {
 
 describe('params allow-lists', () => {
   it('has an entry for every action and never lists secret-looking free text', () => {
-    expect(Object.keys(AUDIT_PARAM_KEYS)).toHaveLength(33);
+    expect(Object.keys(AUDIT_PARAM_KEYS)).toHaveLength(35);
     for (const keys of Object.values(AUDIT_PARAM_KEYS)) {
       for (const k of keys) expect(k).not.toMatch(/email|notes|whatsNew|secret|password|token|p8|private/i);
     }
@@ -149,5 +171,6 @@ describe('params allow-lists', () => {
     });
     expect(filterParams('user.enable', { anything: 1 })).toEqual({});
     expect(filterParams('user.enable', undefined)).toEqual({});
+    expect(filterParams('account.bucket_set', { from: null, to: 'pubsite_prod_rev_1', label: 'x' })).toEqual({ from: null, to: 'pubsite_prod_rev_1' });
   });
 });

@@ -1,8 +1,8 @@
 import fs from 'node:fs';
-import { count, eq, sql } from 'drizzle-orm';
+import { and, count, eq, isNotNull, lt, sql } from 'drizzle-orm';
 import { readMigrationFiles } from 'drizzle-orm/migrator';
 import pkg from '../../../package.json';
-import { products, snapshots, storeAccounts, storeApps } from '@/db/schema';
+import { appStats, products, snapshots, storeAccounts, storeApps } from '@/db/schema';
 import { GuardError } from '@/lib/actions/result';
 import { recordAudit } from '@/lib/audit/audit';
 import { keyFingerprint } from '@/lib/crypto/secretbox';
@@ -11,7 +11,7 @@ import { migrationsFolder, pendingMigrationCount } from '@/lib/db/migrate';
 import type { AccountHealth, Actor, SnapshotError } from '@/lib/domain/types';
 import { env } from '@/lib/env';
 import { runtime } from '@/lib/runtime';
-import type { SchedulerCounts } from '@/lib/runtime';
+import type { SchedulerCounts, StatsCounts } from '@/lib/runtime';
 import { refreshApp } from '@/lib/sync/sync-app';
 import { type ReviewOutcome, advanceReview } from '@/lib/stores/mock/transitions';
 import { mockWorld } from '@/lib/stores/mock/world';
@@ -26,6 +26,26 @@ export interface SchedulerView {
   lastDurationMs: number | null;
   lastCounts: SchedulerCounts | null;
   nextRun: number | null;
+}
+
+/**
+ * Usage-stats job (stats.md §7 health card): last / next run, counts, stale apps. Structurally a
+ * `StatsHealth` (domain/stats/present.ts), the SystemCard `stats` prop.
+ */
+export interface StatsJobView {
+  /** STATS_ENABLED: false hides all stats UI */
+  enabled: boolean;
+  /** the daily job is scheduled on this process (needs SYNC_ENABLED as well) */
+  scheduled: boolean;
+  running: boolean;
+  lastStart: number | null;
+  lastEnd: number | null;
+  lastCounts: StatsCounts | null;
+  nextRun: number | null;
+  /** apps whose last successful computation is older than 7 days (statsView shows them `stale`) */
+  staleApps: number;
+  /** STATS_CRON (UTC) */
+  cron: string;
 }
 
 export interface SystemHealth {
@@ -78,6 +98,8 @@ export interface AppHealthView {
 
 export interface HealthReport {
   system: SystemHealth;
+  /** usage-stats job (the SystemCard `stats` prop) */
+  stats: StatsJobView;
   accounts: AccountHealthView[];
   apps: AppHealthView[];
 }
@@ -109,6 +131,31 @@ function schedulerView(): SchedulerView {
     lastDurationMs: s.lastDurationMs,
     lastCounts: s.lastCounts ? { ...s.lastCounts } : null,
     nextRun: s.nextRun,
+  };
+}
+
+/** A stats row is stale when its last successful computation is older than this (stats.md §7). */
+export const STATS_STALE_MS = 7 * 86_400_000;
+
+export function statsJobView(now: number = Date.now()): StatsJobView {
+  const s = runtime().stats;
+  const stale =
+    db()
+      .select({ n: count() })
+      .from(appStats)
+      .where(and(isNotNull(appStats.computedAt), lt(appStats.computedAt, new Date(now - STATS_STALE_MS))))
+      .get()?.n ?? 0;
+  const e = env();
+  return {
+    enabled: e.STATS_ENABLED,
+    scheduled: s.enabled,
+    running: s.running,
+    lastStart: s.lastStart,
+    lastEnd: s.lastEnd,
+    lastCounts: s.lastCounts ? { ...s.lastCounts } : null,
+    nextRun: s.nextRun,
+    staleApps: stale,
+    cron: e.STATS_CRON,
   };
 }
 
@@ -232,7 +279,7 @@ export function getAppHealth(): AppHealthView[] {
 }
 
 export function getHealthReport(): HealthReport {
-  return { system: getSystemHealth(), accounts: getAccountHealth(), apps: getAppHealth() };
+  return { system: getSystemHealth(), stats: statsJobView(), accounts: getAccountHealth(), apps: getAppHealth() };
 }
 
 // ── Mock controls (store-adapter.md §5): `mock.advance_review` ────────────────────────────────────────────

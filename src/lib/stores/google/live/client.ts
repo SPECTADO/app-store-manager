@@ -78,8 +78,14 @@ function withOp(e: StoreError, op: string): StoreError {
 /**
  * google-auth-library JWT client over the service-account JSON, built on first use. With `fetch`, the token request
  * (POST https://oauth2.googleapis.com/token) goes through it too, so fake-fetch tests cover the real library path.
+ * `scopes` defaults to PLAY_SCOPE alone; the usage-stats storage token (gcs.ts) is a separate provider with its own
+ * read-only scope, so neither token ever carries the other's scope (docs/design/stats.md §3).
  */
-export function serviceAccountTokenProvider(credentials: GoogleCredentials, fetchFn?: FetchLike): TokenProvider {
+export function serviceAccountTokenProvider(
+  credentials: GoogleCredentials,
+  fetchFn?: FetchLike,
+  scopes: readonly string[] = [PLAY_SCOPE],
+): TokenProvider {
   let client: JWT | null = null;
   return async () => {
     if (!client) {
@@ -98,7 +104,7 @@ export function serviceAccountTokenProvider(credentials: GoogleCredentials, fetc
         email: sa.data.client_email,
         key: sa.data.private_key,
         keyId: sa.data.private_key_id,
-        scopes: [PLAY_SCOPE],
+        scopes: [...scopes],
         transporterOptions: fetchImplementation ? { fetchImplementation } : undefined,
       });
     }

@@ -1,3 +1,4 @@
+import type { StatsCursor, StatsDailyRow } from '@/lib/domain/stats/types';
 import type { StoreErrorJson } from '@/lib/stores/errors';
 
 /** Normalized Google Play types (store-adapter.md §2). */
@@ -96,4 +97,35 @@ export interface GoogleCredentials {
   clientEmail: string;
   /** the service-account JSON verbatim (also the encrypted payload) */
   serviceAccountJson: string;
+}
+
+// ── Usage stats (docs/design/stats.md §3) ──────────────────────────────────────────────────────────────────
+
+export type PlayStatsFile = 'overview' | 'country';
+
+export interface PlayStatsInput {
+  pkg: string;
+  /** 'pubsite_prod_rev_<digits>' (normalised, no gs://) */
+  bucket: string;
+  /** yyyyMM, newest first (playMonths) */
+  months: string[];
+  /** what the cursor last ingested per month; an unchanged generation is not downloaded */
+  known: NonNullable<StatsCursor['google']>['months'];
+}
+
+export interface PlayStatsMonth {
+  /** yyyyMM */
+  month: string;
+  /** object name of the chosen file, null when the month has none */
+  object: string | null;
+  file: PlayStatsFile | null;
+  generation: string | null;
+  /** generation differs from `known` (or the month is new): rows were downloaded and parsed */
+  changed: boolean;
+  /** only when changed */
+  rows: StatsDailyRow[];
+}
+
+export interface PlayStatsResult {
+  months: PlayStatsMonth[];
 }

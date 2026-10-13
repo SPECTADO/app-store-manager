@@ -1,12 +1,14 @@
 # Store Manager: Architecture
 
-Status: built 2026-10-13 (v1, verified in mock mode; Apple read path validated live 2026-10-13, see §12; Google and all mutations pending). Design of 2026-10-12. Inputs: `BRIEF.md`, ADR-0001…0010 (`docs/adr/`),
+Status: built 2026-10-13 (v1, verified in mock mode; Apple read path validated live 2026-10-13, see §12; Google and all mutations pending).
+v1.1 usage stats built 2026-10-13 ([stats](docs/design/stats.md), ADR-0018, ADR-0019; verified in mock mode, live stats run pending, §12). Design of 2026-10-12. Inputs: `BRIEF.md`, ADR-0001…0010 (`docs/adr/`),
 `docs/research/*`. Synthesized from two design candidates: the domain-first candidate as the base, with the
 runtime seam, the post-action re-sync, the strict Play review policy, the partial-acceptance flow and the security
 headers taken from the workflow-first candidate.
 Detail docs: [domain-model](docs/design/domain-model.md) · [db-schema](docs/design/db-schema.md) ·
 [store-adapter](docs/design/store-adapter.md) · [sync](docs/design/sync.md) · [screens](docs/design/screens.md) ·
-[security](docs/design/security.md) · [testing](docs/design/testing.md) · [work-breakdown](docs/design/work-breakdown.md).
+[security](docs/design/security.md) · [testing](docs/design/testing.md) · [work-breakdown](docs/design/work-breakdown.md) ·
+[stats](docs/design/stats.md) (usage stats, v1.1).
 
 ## 1. Shape
 One Next.js 16.3 process (App Router, Turbopack, `proxy.ts`, async request APIs; pinned 16.3.8 per ADR-0007,
@@ -29,7 +31,8 @@ The design starts from the stores:
 | Catalog | Product, StoreApp (AppleApp / GoogleApp) | `src/lib/services/products.ts`, `src/lib/services/accounts.ts` |
 | Store state | Snapshot, classification, release stages, Apple draft planner | `src/lib/domain/**` (pure), `src/lib/sync/**` |
 | Operations | TestFlight, Play tracks, releases (all mutations) | `src/lib/services/*.ts` |
-| Audit | AuditEntry (pending → ok/error) | `src/lib/audit/*` |
+| Audit | AuditEntry (pending → ok/error), incl. the System actor of scheduled setup calls | `src/lib/audit/*` |
+| Usage stats | AppStats (one summary row per app), AppStatsDaily (per-date values), report cursor | `src/lib/domain/stats/*` (pure), `src/lib/sync/stats-{app,job}.ts`, `src/lib/services/stats.ts`, `src/lib/stores/{apple,google}/live/stats.ts`, `google/live/gcs.ts`, `src/lib/stores/download.ts` |
 | UI | routes, primitives | `src/app/**`, `src/components/**` |
 
 ## 3. Components
@@ -50,17 +53,23 @@ The design starts from the stores:
  │                                   └─▶ stores/registry ─decrypt─▶ AppleStore │ GoogleStore               │
  │                                                                   LIVE │ MOCK (STORE_MODE)             │
  │ instrumentation.ts ─▶ boot(): migrate ─▶ reclassify ─▶ audit sweep ─▶ bootstrap admin ─▶ croner        │
- │                                 └─▶ runAll ─▶ refreshApp ─▶ snapshots upsert                           │
+ │                                 ├─▶ runAll ─▶ refreshApp ─▶ snapshots upsert                           │
+ │                                 └─▶ daily runStatsCycle ─▶ refreshStats ─▶ app_stats(+_daily) upsert   │
+ │                                        (Apple: ensureStatsSetup via withAudit as System, ADR-0019)     │
  │                                                                                                        │
- │ runtime() = globalThis.__sm : db · env · editLocks · inflight · scheduler · mockWorld · adapterCache · │
- │                               rateLimits · timers · stop · actions (shared by instrumentation + routes)│
+ │ runtime() = globalThis.__sm : db · env · editLocks · inflight · scheduler · stats · mockWorld ·        │
+ │                adapterCache · rateLimits · timers · stop · actions (shared by instrumentation + routes)│
  └───────────────────────────────────────────────┬───────────────────────────┬────────────────────────────┘
           LIVE Apple: ES256 JWT (jose) ──────────┘                           └── LIVE Google: google-auth-library
           api.appstoreconnect.apple.com                                           token + androidpublisher v3 REST
+          + Analytics Reports, pre-signed segment                                 + 2nd token (read-only storage
+            downloads (no Authorization header)                                     scope) for storage/v1 (GCS)
 ```
 
 ## 4. Layering rules
-These are enforced by review, plus grep guards in `tests/guards.test.ts`:
+These are enforced by review, plus grep guards in `tests/guards.test.ts` (incl. the usage-stats guards: no
+`Date.now`/`new Date()` in `domain/stats`, the storage scope only in `gcs.ts`, no DB or audit value import in
+`stores/**`, `ensureStatsSetup(` called only from `sync/stats-app.ts` inside `withAudit`):
 - **Runtime seam (ADR-0011).** Next.js bundles `instrumentation.ts` (the scheduler) separately from route code
   (server actions), so module-level variables are *not* shared between them. All process-wide mutable state
   lives on one object, `runtime()` in `src/lib/runtime.ts` (`globalThis.__sm`). This covers the DB handle, the
@@ -75,6 +84,13 @@ These are enforced by review, plus grep guards in `tests/guards.test.ts`:
 - Every mutating store call goes through `runStoreAction`. That path is: fresh read, then the
   `allowedActions` guard (a refusal is audited as kind `guard`), then the audit row is written as `pending`,
   then the adapter call, then the audit row is finalized, then `refreshApp(…, 'action')` runs.
+  **One named exception (ADR-0019):** `AppleStore.ensureStatsSetup` (create, or DELETE + re-create when Apple
+  stopped it, the ONGOING analytics report request) is called only from `src/lib/sync/stats-app.ts`, inside a
+  pending-first `withAudit('apple.stats.setup')` as `SYSTEM_ACTOR` (or the user of a manual refresh). Its guards
+  replace `allowedActions`: no usable request exists, and no 403 was recorded for the current secret
+  (`cursor.apple.setupBlocked`). There is no `refreshApp` afterwards; the stats row records the outcome.
+- Usage stats: `src/lib/domain/stats` is pure (no `Date.now()`); pages read `app_stats` only; the Cloud Storage
+  scope is named only in `google/live/gcs.ts`; pre-signed URLs never reach logs, audit or `app_stats.error`.
 - Every Google commit uses `changesInReviewBehavior=ERROR_IF_IN_REVIEW`; there is no in-app cancel of a
   review (ADR-0013).
 
@@ -94,6 +110,22 @@ Dashboard/product pages → SELECT snapshots → domain/dashboard.ts aggregation
 An action that finishes while a sync of the same app is in flight marks the app dirty; one more sync runs after
 the in-flight read, so the post-action snapshot never shows pre-mutation state. Details, budgets, failure
 table: [sync.md](docs/design/sync.md).
+
+## 5.1 Data flow: daily usage stats (v1.1, [stats](docs/design/stats.md) §5)
+```
+croner STATS_CRON (UTC, protect) | boot catch-up +120 s (apps not attempted for 24 h) | deferral retry timer
+  → runStatsCycle → runStats: accounts with linked apps (≤2 parallel), apps of an account in sequence
+      Apple guards: deferredUntil · budget < 25 % reserve → skip account; auth → same error to the rest
+      → refreshStats(app)                           (also "Refresh stats": refreshStatsManual, 1/h per app)
+          Apple: findStatsRequest → [none/stopped: withAudit(System) ensureStatsSetup, 403 → setupBlocked]
+                 → fetchStats(requestId, cached reportIds, seen instances) → reports → unseen DAILY
+                   instances → segments → fetchBytes (no auth header) → gunzip → decode → parse
+          Google: no bucket → needs_setup · fetchStats(pkg, bucket, months, known generations) → objects.list
+                  per month → download only a changed generation
+          → tx: upsert app_stats_daily (Apple: latest processingDate wins; Play: replace changed months)
+                · cursor · summarize (30-day windows, lags) · reasons → status · app_stats row
+Pages: dashboard cell + product card ← app_stats via queries.ts → statsView (stale after 7 d) — never a store call
+```
 
 ## 6. Data flow: release actions
 Google production release (start or hotfix):
@@ -151,6 +183,8 @@ replica only. pnpm with exact pins and a 7-day release-age delay (ADR-0007).
 | `TRUST_PROXY` | no | `false` | take the client IP from `X-Forwarded-For` for login throttling; off = email-only throttling |
 | `SYNC_ENABLED` / `SYNC_INTERVAL_MINUTES` | no | `true` / `10` | scheduler |
 | `MOCK_REVIEW_SECONDS` | no | `20` | mock mode: delay of each simulated review step |
+| `STATS_ENABLED` | no | `true` | daily usage-stats job, catch-up and all stats UI (v1.1) |
+| `STATS_CRON` | no | `30 4 * * *` | stats job schedule, UTC, 5 fields (checked at boot) |
 | `LOG_LEVEL` | no | `info` | JSON-lines logger |
 No session secret is needed: sessions are opaque DB-backed tokens (ADR-0008 amends ADR-0002 and ADR-0004).
 
@@ -171,6 +205,10 @@ confirms):
 | 0015 | On-demand store reads for drill-downs (testers, Play groups, wizard context, app picker): a narrow exception to ADR-0005 | data needed rarely and must be fresh before mutating |
 | 0016 | Product management is admin-only; members operate channels and releases | strict reading of the BRIEF role split; confirm with owner |
 | 0017 | Audit row written `pending` before the store call, `progress` per step, boot sweep to `interrupted` | irreversible calls always leave a trace |
+
+Usage stats (v1.1): 0018 (Accepted) sources: Apple Analytics Reports + the Play statistics export in Cloud
+Storage, once a day; 0019 (Proposed) the scheduler creates Apple analytics report requests outside
+`runStoreAction`, audited as the System actor (§4 exception).
 
 ## 10. Deviations and open points to confirm
 - BRIEF says `npm test`; the fixed package manager is pnpm, so the command is `pnpm test`.
@@ -212,6 +250,13 @@ Notable differences from the design, each detailed in the "As built" section of 
   an extra `setApplePhasedArmedAction` exists ([screens](docs/design/screens.md) §4).
 - Still UNCONFIRMED (closed only by the live contract run): everything listed in §10.
 
+Usage stats v1.1 (S0–S5, 2026-10-13): built as [stats](docs/design/stats.md) §1–§9 with the differences in its §11.
+`pnpm typecheck`, `pnpm lint`, the offline `pnpm test` (incl. flow 10 `tests/flows/10-usage-stats.flow.test.ts`
+and the four stats grep guards) and `pnpm build` are green. A mock-mode walk (`pnpm start`, seeded through the
+real services and one `runStats()`) showed all four numbers on the dashboard and the product cards, and the n/a
+reasons collecting, admin_required, below_threshold, country_only, no_files and bucket_missing, the account
+"Usage stats" cards and the health card.
+
 
 ## 12. Live validation log
 - **2026-10-13, Apple, read-only, real team key (App Manager role, 14 apps).** `pnpm test:live` passed 7 of 7
@@ -225,3 +270,15 @@ Notable differences from the design, each detailed in the "As built" section of 
   `include`/`fields` read query, pagination fields, the error envelope mapping. Still UNCONFIRMED: every Apple
   mutation (group add/remove, tester add/remove, beta review submit, version create/submit/release, phased states)
   and everything Google.
+- **2026-10-13, Apple usage stats, read-only (S1, Admin team key).** `findStatsRequest` on the test app found the
+  ONGOING request (created 2026-10-13 with the Admin key; per the owner all 14 apps have one), both reports
+  resolved by name with the real names (`App Downloads Standard`, COMMERCE; `App Sessions Standard`, APP_USAGE;
+  the `App Sessions Context` decoy not matched), and both DAILY instance lists were empty (request < 48 h old), so
+  the app is `pending / collecting`. No request was deleted or recreated.
+- **2026-10-13, S5 integration: live stats run NOT performed.** The integration sandbox had no network
+  (`getaddrinfo ENOTFOUND api.appstoreconnect.apple.com`; the full `pnpm test` fails only in the two live suites
+  for that reason). Still open: `pnpm test:live` stats cases, a service-level probe of `refreshStats` for the test
+  app (expected: existing request found, 0 instances, `pending / collecting`, no setup audit row), and, once
+  instances exist (≥ 48 h after creation), `LIVE_RECORD=1 pnpm test:live` to record the real file columns,
+  delimiter and encoding as `live-*` fixtures. Google stats: no credentials yet (needs `gcsBucketId` in
+  `.local-credentials/google.json`).

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { auditLog, products, snapshots, storeAccounts, storeApps } from '@/db/schema';
+import { appStats, auditLog, products, snapshots, storeAccounts, storeApps } from '@/db/schema';
 import { accountSecretAad, encryptSecret } from '@/lib/crypto/secretbox';
 import type { AppDb } from '@/lib/db';
 import { resetRuntime, runtime } from '@/lib/runtime';
@@ -9,7 +9,7 @@ import { createMockWorld } from '@/lib/stores/mock/world';
 import { insertAdmin } from '@/test/actors';
 import { createTestDb } from '@/test/db';
 import { GuardError } from '@/lib/actions/result';
-import { advanceMockReview, getHealthReport } from './health';
+import { STATS_STALE_MS, advanceMockReview, getHealthReport, statsJobView } from './health';
 
 let database: AppDb;
 
@@ -150,5 +150,35 @@ describe('advanceMockReview', () => {
     } finally {
       process.env.STORE_MODE = 'mock';
     }
+  });
+});
+
+describe('statsJobView (stats health card)', () => {
+  it('reports the job status, STATS_CRON and the apps not computed for over 7 days', () => {
+    const google = addAccount('google', 'G');
+    const now = Date.parse('2026-10-12T10:00:00Z');
+    const apps = ['a', 'b', 'c', 'd'].map((n) => addApp(google, `com.acme.${n}`, n));
+    const stats = (i: number, computedAt: number | null) =>
+      database
+        .insert(appStats)
+        .values({ storeAppId: apps[i]!.id, status: 'ok', attemptedAt: new Date(now), computedAt: computedAt === null ? null : new Date(computedAt) })
+        .run();
+    stats(0, now - STATS_STALE_MS - 1); // stale
+    stats(1, now - STATS_STALE_MS + 60_000); // fresh
+    stats(2, null); // never computed: pending, not stale
+    runtime().stats.enabled = true;
+    runtime().stats.lastCounts = { ok: 1, pending: 1, needsSetup: 0, error: 0, deferred: 0, skipped: 0 };
+    expect(statsJobView(now)).toEqual({
+      enabled: true,
+      scheduled: true,
+      running: false,
+      lastStart: null,
+      lastEnd: null,
+      lastCounts: { ok: 1, pending: 1, needsSetup: 0, error: 0, deferred: 0, skipped: 0 },
+      nextRun: null,
+      staleApps: 1,
+      cron: '30 4 * * *',
+    });
+    expect(getHealthReport().stats).toMatchObject({ enabled: true, cron: '30 4 * * *' });
   });
 });

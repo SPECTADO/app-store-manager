@@ -275,3 +275,21 @@ is reachable only through the release wizard. Commits use ERROR_IF_IN_REVIEW lik
   no track release is treated as completed. `ClassifyContext` is `{ app: { id }, now, durationMs?, prev? }`.
 - Deep links from dashboard chips (`refs`): Apple versionId / submissionId / phasedId → `/release/apple`,
   buildId → `/apple#build-<id>`; Google production → `/release/google`, other tracks → `/google`.
+
+## 7. Usage stats (v1.1, 2026-10-13; [stats.md](stats.md) §1, §4)
+- **AppStats** (one per store app): two metrics. Apple: *Downloads (30d)* = first-time downloads over 30 complete
+  UTC days (window ends at `min(todayUTC−2, maxPD−2, newest date)`), *Avg. daily active devices (30d)* = mean of
+  the daily Unique Devices sums over the dates present (window ends `−5`). Google: *Installs (30d)* = Σ Daily User
+  Installs over the last 30 dates (PT), *Active devices (30d)* = Installs on active devices on the newest date,
+  overview file only. Apple and Google are never totalled.
+- **Reasons → status** (`labels.ts` `REASON_STATUS`): pending = not_run, collecting, no_files; needs_setup =
+  admin_required, reporting_role_required, bucket_missing, bucket_forbidden, bucket_not_found; error =
+  report_not_found, format, store_error, no_data_after_72h, stale; ok (that metric is n/a by design) =
+  below_threshold, country_only. The app's status is the most severe metric (needs_setup > error > pending > ok);
+  one metric in error keeps the other's value.
+- **Stale** is derived on render only (`present.ts statsView`): `computedAt` older than 7 days turns null, ok and
+  pending reasons into `stale`, keeping the values.
+- Pure modules in `src/lib/domain/stats/` (dates, decode, delimited, apple-reports, play-installs, aggregate,
+  status, labels, present) take time as a parameter; a grep guard forbids `Date.now`/`new Date()` there.
+- **SystemActor** (`domain/types.ts`): the scheduler as an audit actor (`userId null`, email
+  `system (scheduler)`), used only for the ADR-0019 setup call.

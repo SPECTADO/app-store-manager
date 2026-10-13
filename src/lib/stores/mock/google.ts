@@ -14,6 +14,7 @@ import type {
   RolloutInput,
 } from '@/lib/stores/google/types';
 import { MOCK_BAD_GOOGLE_EMAIL_PREFIX, type MockGoogleApp, type MockWorld } from './fixture';
+import { createMockGoogleStatsMethods } from './google-stats';
 import { applyDue, schedulePlayReview, unschedule } from './transitions';
 import {
   type MockErrorInit,
@@ -173,6 +174,8 @@ export function createMockGoogleStore(opts: MockGoogleOptions): GoogleStore {
   }
 
   return {
+    ...createMockGoogleStatsMethods(begin),
+
     async testConnection() {
       begin('testConnection', []);
     },

@@ -1,6 +1,8 @@
 import { ExternalLink } from 'lucide-react';
 import Link from 'next/link';
 import { entryTitle } from '@/components/dashboard/entry-text';
+import { StatsCard } from '@/components/stats/stats-card';
+import { RefreshStatsButton } from '@/components/stats/refresh-stats-button';
 import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { buttonClass } from '@/components/ui/button';
@@ -14,7 +16,18 @@ import { RefreshButton } from './refresh-button';
 import { AppSyncAge } from './sync-status';
 
 /** One store pane of the product overview (screens.md §3): entries by bucket incl. drafts, stage, links, errors. */
-export function StorePane({ productId, view, now }: { productId: string; view: ProductAppView; now: number }) {
+export function StorePane({
+  productId,
+  view,
+  now,
+  isAdmin = false,
+}: {
+  productId: string;
+  view: ProductAppView;
+  now: number;
+  /** admins get a link to the account page from a "setup needed" stats alert */
+  isAdmin?: boolean;
+}) {
   const { app, snapshot } = view;
   const data = snapshot?.data ?? null;
   const store = app.store;
@@ -70,6 +83,12 @@ export function StorePane({ productId, view, now }: { productId: string; view: P
             <ExternalLink className="size-3.5" aria-hidden />
           </a>
         </div>
+        <StatsCard
+          stats={view.stats}
+          now={now}
+          accountHref={isAdmin ? `/admin/accounts/${app.storeAccountId}` : undefined}
+          refresh={<RefreshStatsButton storeAppId={app.id} />}
+        />
         {!snapshot ? (
           <p className="text-sm text-gray-500">Waiting for the first sync. Use Refresh now to read the store.</p>
         ) : !data ? (

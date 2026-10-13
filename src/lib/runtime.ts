@@ -2,7 +2,7 @@ import type { Cron } from 'croner';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import type BetterSqlite3 from 'better-sqlite3';
 import type * as schema from '@/db/schema';
-import type { SnapshotRow } from '@/db/schema';
+import type { AppStatsRow, SnapshotRow } from '@/db/schema';
 import type { Env } from '@/lib/env';
 import type { AppleStore } from '@/lib/stores/apple/interface';
 import type { GoogleStore } from '@/lib/stores/google/interface';
@@ -50,6 +50,37 @@ export interface SchedulerStatus {
   cycle: Promise<unknown> | null;
 }
 
+/** Per-run outcome counts of the usage-stats job (docs/design/stats.md §5). */
+export interface StatsCounts {
+  ok: number;
+  pending: number;
+  needsSetup: number;
+  error: number;
+  /** Apple account deferred (rate limit / budget reserve): row not written, retried by the catch-up timer */
+  deferred: number;
+  /** catch-up: row fresh (< 24 h); or the run was stopped */
+  skipped: number;
+}
+
+/** Usage-stats job status (sync/stats-job.ts; the health card reads it). */
+export interface StatsJobStatus {
+  /** SYNC_ENABLED and STATS_ENABLED */
+  enabled: boolean;
+  running: boolean;
+  lastStart: number | null;
+  lastEnd: number | null;
+  lastCounts: StatsCounts | null;
+  nextRun: number | null;
+  /** the daily STATS_CRON job */
+  job: Cron | null;
+  /** the one pending catch-up timer (boot catch-up, or deferredUntil + 60 s for deferred apps) */
+  catchupTimer: NodeJS.Timeout | null;
+  /** the running cycle's promise (shutdown waits for it), null between cycles */
+  cycle: Promise<unknown> | null;
+  /** refreshStats in flight per storeAppId: a second caller joins the running one */
+  inflight: Map<string, Promise<AppStatsRow | null>>;
+}
+
 /** Fixed-window login counter (auth/rate-limit.ts). */
 export interface RateLimitCounter {
   count: number;
@@ -64,6 +95,8 @@ export interface Runtime {
   editLocks: Map<string, EditLockState>;
   inflight: Map<string, InflightEntry>;
   scheduler: SchedulerStatus;
+  /** usage-stats job (docs/design/stats.md §5) */
+  stats: StatsJobStatus;
   /** mock mode only; built from the seed on first use */
   mockWorld: MockWorld | null;
   /** adapter instances (with their token/JWT caches), keyed by `${accountId}:${secretUpdatedAt}` */
@@ -105,6 +138,18 @@ export function createRuntime(init: Partial<Runtime> = {}): Runtime {
       housekeepingJob: null,
       cycle: null,
     },
+    stats: {
+      enabled: false,
+      running: false,
+      lastStart: null,
+      lastEnd: null,
+      lastCounts: null,
+      nextRun: null,
+      job: null,
+      catchupTimer: null,
+      cycle: null,
+      inflight: new Map(),
+    },
     mockWorld: null,
     adapterCache: new Map(),
     rateLimits: new Map(),
@@ -132,6 +177,8 @@ export function resetRuntime(init: Partial<Runtime> = {}): Runtime {
   if (prev) {
     prev.scheduler.job?.stop();
     prev.scheduler.housekeepingJob?.stop();
+    prev.stats.job?.stop();
+    if (prev.stats.catchupTimer) clearTimeout(prev.stats.catchupTimer);
     for (const t of prev.timers) clearTimeout(t);
     prev.timers.clear();
     if (prev.db && prev.db !== init.db) {

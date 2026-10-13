@@ -25,7 +25,7 @@ export default async function NewAccountPage({
           Google Play
         </Link>
       </div>
-      <AccountForm key={store} store={store} mockMode={env().STORE_MODE === 'mock'} />
+      <AccountForm key={store} store={store} mockMode={env().STORE_MODE === 'mock'} statsEnabled={env().STATS_ENABLED} />
     </div>
   );
 }

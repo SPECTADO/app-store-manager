@@ -169,3 +169,18 @@ in). Not yet checked behind a real reverse proxy.
   user's invite is invalid; `acceptInvite` uses a conditional UPDATE (`usedAt IS NULL`) so a race accepts once.
 - §8: `account.create` audit rows carry `keyIdentity` in params and no `storeAccountId` (see db-schema.md §6).
   Tester emails are the audit target only; release notes and tester emails are never params.
+
+## 13. Usage stats (v1.1, 2026-10-13)
+- Least privilege: the Play client keeps the `androidpublisher` scope alone; GCS reads use a second token with the
+  read-only storage scope only (asserted on the JWT `scope` claim in `gcs.test.ts`; named only in `gcs.ts`, a grep
+  guard). Apple needs an Admin key only once per app to create the report request; reads need the Admin,
+  Sales and Reports, or Finance role (Apple's documented list; App Manager is not in it and gets
+  `reporting_role_required`). Apple secret replacement accepts any key of the same Issuer ID (ADR-0018
+  amendment); Google keeps the same `client_email`.
+- Pre-signed Apple segment URLs and GCS object URLs are fetched with no Authorization header (Apple) and never
+  logged: `fetchBytes` errors name the host only, so URLs never reach logs, audit or `app_stats.error`.
+- The bucket id is not a secret (plain column, validated `^pubsite_prod_rev_\d+$`, admin-only, audited
+  `account.bucket_set { from, to }`).
+- The only store mutation without a user (ADR-0019) is audited pending-first as `SYSTEM_ACTOR`; a 403 blocks
+  scheduled retries until the secret changes. Members may refresh stats (read-only, 1 h throttle per app) but not
+  set a bucket.

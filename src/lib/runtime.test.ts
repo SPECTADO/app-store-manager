@@ -113,6 +113,27 @@ describe('runtime seam (ADR-0011)', () => {
     expect(handle.$client.open).toBe(false);
   });
 
+  it('shares the usage-stats status and in-flight map across module instances; reset stops its job and timer', async () => {
+    const a = await freshInstance();
+    const b = await freshInstance();
+    expect(a.runtime().stats).toBe(b.runtime().stats);
+    const pending = Promise.resolve(null);
+    a.runtime().stats.inflight.set('app-1', pending);
+    expect(b.runtime().stats.inflight.get('app-1')).toBe(pending);
+
+    const stop = vi.fn();
+    const fired = vi.fn();
+    a.runtime().stats.job = { stop } as unknown as NonNullable<Runtime['stats']['job']>;
+    const timer = setTimeout(() => fired(), 5);
+    a.runtime().stats.catchupTimer = timer;
+    b.resetRuntime();
+    expect(stop).toHaveBeenCalledOnce();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(fired).not.toHaveBeenCalled();
+    expect(a.runtime().stats).toMatchObject({ enabled: false, running: false, job: null, catchupTimer: null, cycle: null, lastCounts: null });
+    expect(a.runtime().stats.inflight.size).toBe(0);
+  });
+
   it('resetRuntime keeps a DB handle passed in init open', async () => {
     const { runtime, resetRuntime } = await import('./runtime');
     const { openDatabase } = await import('@/lib/db');

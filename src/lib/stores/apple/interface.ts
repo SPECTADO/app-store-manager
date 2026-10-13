@@ -4,6 +4,9 @@ import type {
   AppleAppSummary,
   AppleCreateVersionInput,
   AppleReleaseContext,
+  AppleStatsInput,
+  AppleStatsRequest,
+  AppleStatsResult,
   AppleTester,
   AppleTesterInput,
   AppleUpdateVersionInput,
@@ -50,4 +53,20 @@ export interface AppleStore {
   /** irreversible; never retried */
   releaseVersion(versionId: string): Promise<void>;
   setPhasedState(phasedId: string, state: 'PAUSED' | 'ACTIVE' | 'COMPLETE'): Promise<void>;
+
+  // ── Usage stats (docs/design/stats.md §3; LIVE apple/live/stats.ts, MOCK mock/apple-stats.ts) ──────────────
+
+  /** read: GET /v1/apps/{id}/analyticsReportRequests?filter[accessType]=ONGOING; non-stopped preferred; null if none */
+  findStatsRequest(appId: string): Promise<AppleStatsRequest | null>;
+  /**
+   * MUTATION (the caller audits 'apple.stats.setup'; only sync/stats-app.ts calls it, ADR-0019): DELETE `existing`
+   * if stopped, then POST ONGOING. 409 → re-list and return the found request, else state_conflict. 403 →
+   * StoreError permission (body kept: FORBIDDEN_ERROR).
+   */
+  ensureStatsSetup(appId: string, existing: AppleStatsRequest | null): Promise<AppleStatsRequest>;
+  /** read: reports → DAILY instances → segments → gunzip → parse. A 429 is never retried (the job defers the account). */
+  fetchStats(input: AppleStatsInput): Promise<AppleStatsResult>;
 }
+
+/** The stats part of AppleStore, built separately (LIVE apple/live/stats.ts, MOCK mock/apple-stats.ts) and spread in. */
+export type AppleStatsMethods = Pick<AppleStore, 'findStatsRequest' | 'ensureStatsSetup' | 'fetchStats'>;

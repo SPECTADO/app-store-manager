@@ -2,7 +2,7 @@ import { eq, and } from 'drizzle-orm';
 import { auditLog } from '@/db/schema';
 import { filterParams } from '@/lib/audit/params';
 import { db } from '@/lib/db';
-import type { Actor, AuditAction, AuditErrorKind, Store } from '@/lib/domain/types';
+import type { Actor, AuditAction, AuditErrorKind, Store, SystemActor } from '@/lib/domain/types';
 import { log, redact } from '@/lib/log';
 import { isGuardError } from '@/lib/actions/result';
 import { isStoreError, storeErrorMessage, type ProgressFn } from '@/lib/stores/errors';
@@ -12,8 +12,16 @@ import { isStoreError, storeErrorMessage, type ProgressFn } from '@/lib/stores/e
  * persisted between steps, and the row is finalized exactly once (ok / error). Nothing else updates or deletes rows.
  */
 
+/** The scheduler as an audit actor (stats.md §6): `userId null`, `userEmail 'system (scheduler)'`. */
+export const SYSTEM_ACTOR: SystemActor = Object.freeze({ kind: 'system', id: null, email: 'system (scheduler)' });
+
+export function isSystemActor(actor: Actor | SystemActor): actor is SystemActor {
+  return 'kind' in actor && actor.kind === 'system';
+}
+
 export interface AuditStart {
-  actor: Actor;
+  /** a signed-in user, or SYSTEM_ACTOR for a mutation the scheduler starts (ADR-0019) */
+  actor: Actor | SystemActor;
   action: AuditAction;
   /** human-readable, e.g. "Acme Tickets · TestFlight 'Beta' ← 3.3.0 (415)"; tester emails go here */
   target: string;

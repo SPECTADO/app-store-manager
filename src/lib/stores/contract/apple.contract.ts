@@ -1,8 +1,9 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { classifyApple } from '@/lib/domain/classify-apple';
+import { isIsoDate } from '@/lib/domain/stats/dates';
 import type { AppleStore } from '@/lib/stores/apple/interface';
-import type { AppleBuild } from '@/lib/stores/apple/types';
+import type { AppleBuild, AppleStatsRequest } from '@/lib/stores/apple/types';
 import { StoreError, type StoreErrorKind } from '@/lib/stores/errors';
 
 /**
@@ -21,6 +22,19 @@ export interface AppleContractCtx {
   mutations: boolean;
   /** an app id unknown to the store; default '0000000000' */
   unknownAppId?: string;
+  /**
+   * Usage stats (docs/design/stats.md §9). ensureStatsSetup runs only when true (MOCK always; LIVE only with
+   * LIVE_STATS_SETUP=1). It only ever POSTs for an app without a request: a stopped request is recreated (DELETE +
+   * POST) only when `statsRecreate` is also true (MOCK). LIVE never deletes a request.
+   */
+  statsSetup?: boolean;
+  statsRecreate?: boolean;
+  /** app for the setup case; default appId */
+  statsSetupAppId?: string;
+  /** app whose stats are fetched; default appId (skipped when it has no request) */
+  statsAppId?: string;
+  /** instances per report for the fetchStats case (LIVE keeps it small to save calls); default 3 */
+  statsMaxInstances?: number;
 }
 
 const iso = z.string().min(1);
@@ -93,6 +107,35 @@ const releaseContextSchema = z.object({
   localizations: z.array(z.object({ id: z.string(), locale: z.string(), whatsNew: z.string().nullable() })),
   builds: z.array(buildSchema),
   hasLiveHistory: z.boolean(),
+});
+
+const statsRequestSchema = z.object({ id: z.string().min(1), stoppedDueToInactivity: z.boolean() });
+const isoDate = z.string().refine(isIsoDate, 'YYYY-MM-DD');
+const statsRowSchema = z.object({
+  metric: z.enum(['apple_first_time_downloads', 'apple_redownloads', 'apple_active_devices']),
+  date: isoDate,
+  value: z.number().int().nonnegative(),
+  processingDate: isoDate,
+  source: z.literal('apple_analytics'),
+});
+const storeErrorJsonSchema = z.object({
+  kind: z.string(),
+  store: z.literal('apple'),
+  op: z.string(),
+  message: z.string(),
+  details: z.array(z.object({ detail: z.string() })),
+});
+const reportOutcomeSchema = z.union([
+  z.object({
+    reportId: z.string().min(1),
+    rows: z.array(statsRowSchema),
+    processed: z.array(z.object({ id: z.string().min(1), processingDate: isoDate })),
+  }),
+  z.object({ error: storeErrorJsonSchema, candidates: z.array(z.string()).optional() }),
+]);
+export const appleStatsResultSchema = z.object({
+  reports: z.object({ downloads: reportOutcomeSchema, sessions: reportOutcomeSchema }),
+  rateLimit: z.object({ limit: z.number(), remaining: z.number() }).nullable(),
 });
 
 export async function expectStoreError(p: Promise<unknown>, kinds: StoreErrorKind[]): Promise<StoreError> {
@@ -188,6 +231,68 @@ export function appleContract(name: string, setup: () => Promise<AppleContractCt
 
     it('unknown app id → StoreError kind not_found', async () => {
       await expectStoreError(ctx.store.readAppState(ctx.unknownAppId ?? '0000000000'), ['not_found']);
+    });
+
+    // ── usage stats (docs/design/stats.md §9 "Contract") ───────────────────────────────────────────────────
+
+    it('findStatsRequest returns null or { id, stoppedDueToInactivity }', async () => {
+      const req = await ctx.store.findStatsRequest(ctx.statsAppId ?? ctx.appId);
+      if (req !== null) expect(() => statsRequestSchema.parse(req)).not.toThrow();
+    });
+
+    it('fetchStats for an app with a request: both reports, valid rows, incremental by seen ids', async (t) => {
+      const appId = ctx.statsAppId ?? ctx.appId;
+      const req = await ctx.store.findStatsRequest(appId);
+      if (!req) return t.skip();
+      const maxInstances = ctx.statsMaxInstances ?? 3;
+      const first = await ctx.store.fetchStats({ appId, requestId: req.id, reportIds: {}, seen: {}, maxInstances });
+      expect(() => appleStatsResultSchema.parse(first)).not.toThrow();
+      for (const [kind, outcome] of Object.entries(first.reports)) {
+        if ('error' in outcome) continue;
+        const metrics = kind === 'downloads' ? ['apple_first_time_downloads', 'apple_redownloads'] : ['apple_active_devices'];
+        for (const row of outcome.rows) expect(metrics).toContain(row.metric);
+        expect(outcome.processed.length).toBeLessThanOrEqual(maxInstances);
+      }
+      // second run with the resolved ids and everything seen: nothing new is fetched
+      const reportIds: Partial<Record<'downloads' | 'sessions', string>> = {};
+      const seen: Partial<Record<'downloads' | 'sessions', Record<string, string>>> = {};
+      for (const kind of ['downloads', 'sessions'] as const) {
+        const outcome = first.reports[kind];
+        if ('error' in outcome) continue;
+        reportIds[kind] = outcome.reportId;
+        seen[kind] = Object.fromEntries(outcome.processed.map((p) => [p.id, p.processingDate]));
+      }
+      const second = await ctx.store.fetchStats({ appId, requestId: req.id, reportIds, seen, maxInstances });
+      for (const kind of ['downloads', 'sessions'] as const) {
+        const outcome = second.reports[kind];
+        if ('error' in outcome || 'error' in first.reports[kind]) continue;
+        expect(outcome.reportId).toBe(reportIds[kind]);
+        // an instance that failed in the first run may be retried; nothing already processed comes back
+        for (const p of outcome.processed) expect(seen[kind]).not.toHaveProperty(p.id);
+      }
+    });
+
+    it('ensureStatsSetup (only with ctx.statsSetup): a usable request, or permission (Admin role needed)', async (t) => {
+      if (!ctx.statsSetup) return t.skip();
+      const appId = ctx.statsSetupAppId ?? ctx.appId;
+      const existing = await ctx.store.findStatsRequest(appId);
+      // never DELETE a live request: recreating a stopped one is a MOCK-only case
+      if (existing?.stoppedDueToInactivity && !ctx.statsRecreate) return t.skip();
+      let result: AppleStatsRequest;
+      try {
+        result = await ctx.store.ensureStatsSetup(appId, existing);
+      } catch (e) {
+        await expectStoreError(Promise.reject(e), ['permission']);
+        return;
+      }
+      expect(() => statsRequestSchema.parse(result)).not.toThrow();
+      expect(result.stoppedDueToInactivity).toBe(false);
+      if (existing && !existing.stoppedDueToInactivity) expect(result).toEqual(existing);
+      expect((await ctx.store.findStatsRequest(appId))?.id).toBe(result.id);
+    });
+
+    it('stats with bad credentials → StoreError kind auth|permission', async () => {
+      await expectStoreError(ctx.badStore.findStatsRequest(ctx.appId), ['auth', 'permission']);
     });
   });
 }

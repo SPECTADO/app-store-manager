@@ -1,0 +1,13 @@
+Date	App Name	App Apple Identifier	Download Type	App Version	Device	Platform Version	Source Type	Page Type	Pre-Order	Territory	Counts
+2026-10-09	Acme Tickets	1500000001	First-time Download	3.2.0	iPhone	iOS 26.0	App Store search	Product page		US	40
+2026-10-09	Acme Tickets	1500000001	First-time Download	3.2.0	iPad	iPadOS 26.0	Web referrer	Product page		DE	2
+2026-10-09	Acme Tickets	1500000001	first-time download	3.1.4	iPhone	iOS 18.6	App referrer	Product page		CZ	3
+2026-10-09	Acme Tickets	1500000001	Redownload	3.2.0	iPhone	iOS 26.0	App Store browse	Store sheet		US	9
+2026-10-09	Acme Tickets	1500000001	Auto-update	3.2.0	iPhone	iOS 26.0	Unavailable	No page		US	800
+2026-10-09	Acme Tickets	1500000001	Manual update	3.2.0	iPhone	iOS 26.0	Unavailable	No page		US	30
+2026-10-09	Acme Tickets	1500000001	Restore	3.2.0	iPhone	iOS 26.0	Unavailable	No page		US	4
+2026-10-09	Acme Other	1500000099	First-time Download	1.0	iPhone	iOS 26.0	App Store search	Product page		US	500
+2026-10-10	Acme Tickets	1500000001	First-time Download	3.2.0	iPhone	iOS 26.0	App Store search	Product page		US	37
+2026-10-10	Acme Tickets	1500000001	REDOWNLOAD	3.2.0	iPad	iPadOS 26.0	App Store search	Product page		US	5
+2026-10-10	Acme Tickets	1500000001	Family Sharing Download	3.2.0	iPhone	iOS 26.0	Unavailable	No page		US	6
+2026-10-10	Acme Other	1500000099	Redownload	1.0	iPhone	iOS 26.0	App Store search	Product page		US	70

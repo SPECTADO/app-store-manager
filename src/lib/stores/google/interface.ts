@@ -2,6 +2,8 @@ import type {
   GoogleAppState,
   PlayCommitResult,
   PlayReleaseContext,
+  PlayStatsInput,
+  PlayStatsResult,
   PromoteInput,
   RolloutInput,
 } from './types';
@@ -22,4 +24,14 @@ export interface GoogleStore {
   getTrackTesters(pkg: string, track: string): Promise<{ googleGroups: string[] }>;
   promote(pkg: string, input: PromoteInput): Promise<PlayCommitResult>;
   updateRollout(pkg: string, input: RolloutInput): Promise<PlayCommitResult>;
+
+  /**
+   * Usage stats (docs/design/stats.md §3; LIVE google/live/stats.ts, MOCK mock/google-stats.ts). read: per month
+   * objects.list prefix stats/installs/installs_<pkg>_<yyyyMM>; downloads only a changed generation. A second token
+   * with the read-only Cloud Storage scope only (GCS_READ_SCOPE in google/live/gcs.ts).
+   */
+  fetchStats(input: PlayStatsInput): Promise<PlayStatsResult>;
 }
+
+/** The stats part of GoogleStore, built separately (LIVE google/live/stats.ts, MOCK mock/google-stats.ts) and spread in. */
+export type GoogleStatsMethods = Pick<GoogleStore, 'fetchStats'>;

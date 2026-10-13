@@ -81,6 +81,7 @@ const accountColumns = {
   issuerId: storeAccounts.issuerId,
   secretUpdatedAt: storeAccounts.secretUpdatedAt,
   health: storeAccounts.health,
+  gcsBucketId: storeAccounts.gcsBucketId,
   createdById: storeAccounts.createdById,
   createdAt: storeAccounts.createdAt,
   updatedAt: storeAccounts.updatedAt,

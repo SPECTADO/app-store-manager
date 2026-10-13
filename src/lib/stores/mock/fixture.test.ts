@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FIXTURE_IDS, seedFixture } from './fixture';
+import { FIXTURE_IDS, MOCK_STATS, mockStatValue, seedFixture } from './fixture';
 
 describe('seed fixture (raw store state)', () => {
   it('returns an independent copy on every call', () => {
@@ -61,5 +61,55 @@ describe('seed fixture (raw store state)', () => {
     for (const s of ['completed', 'inProgress', 'halted']) expect(statuses).toContain(s);
     expect(seed.google[FIXTURE_IDS.google.scanner]?.managedPublishing).toBe(true);
     expect(seed.google[FIXTURE_IDS.google.tickets]?.tracks.map((t) => t.track)).toEqual(['production', 'beta', 'alpha', 'internal', 'wear:production']);
+  });
+
+  it('seeds usage stats per design §8 (Apple per app id, Google per package)', () => {
+    const seed = seedFixture();
+    const a = FIXTURE_IDS.apple;
+    const g = FIXTURE_IDS.google;
+    expect(Object.keys(seed.stats.apple).sort()).toEqual(Object.keys(seed.apple).sort());
+    expect(Object.keys(seed.stats.google).sort()).toEqual(Object.keys(seed.google).sort());
+    expect(seed.stats.apple[a.tickets]).toMatchObject({ request: { stoppedDueToInactivity: false, createdAt: null }, setup: 'ok' });
+    expect(seed.stats.apple[a.scanner]).toMatchObject({ request: null, setup: 'ok' });
+    expect(seed.stats.apple[a.wallet]).toMatchObject({ request: null, setup: 'forbidden' });
+    expect(seed.stats.apple[a.promo]).toMatchObject({ sessionsBelowThreshold: true });
+    expect(seed.stats.apple[a.kiosk]?.request?.stoppedDueToInactivity).toBe(true);
+    expect(seed.stats.google).toEqual({
+      [g.tickets]: { file: 'overview' },
+      [g.scanner]: { file: 'country' },
+      [g.wallet]: { file: null },
+      [g.kiosk]: { file: 'overview' },
+    });
+    expect(MOCK_STATS.bucketForbidden).toMatch(/^pubsite_prod_rev_\d+$/);
+    expect(MOCK_STATS.bucketNotFound).toMatch(/^pubsite_prod_rev_\d+$/);
+  });
+});
+
+describe('mockStatValue', () => {
+  const t = FIXTURE_IDS.apple.tickets;
+  it('is deterministic, non-negative and integer', () => {
+    for (const m of ['apple_first_time_downloads', 'apple_redownloads', 'apple_active_devices', 'play_user_installs', 'play_active_devices'] as const) {
+      const v = mockStatValue(t, m, '2026-10-01');
+      expect(v).toBe(mockStatValue(t, m, '2026-10-01'));
+      expect(Number.isInteger(v)).toBe(true);
+      expect(v).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it('varies by app, metric and date, with a weekday curve', () => {
+    expect(mockStatValue(t, 'apple_first_time_downloads', '2026-10-01')).not.toBe(
+      mockStatValue(FIXTURE_IDS.apple.scanner, 'apple_first_time_downloads', '2026-10-01'),
+    );
+    const days = Array.from({ length: 28 }, (_, i) => `2026-09-${String(i + 1).padStart(2, '0')}`);
+    const values = days.map((d) => mockStatValue(t, 'apple_first_time_downloads', d) ?? 0);
+    expect(new Set(values).size).toBeGreaterThan(10);
+    // Sundays (2026-09-06, 13, 20, 27) average below Fridays (2026-09-04, 11, 18, 25)
+    const avg = (ds: string[]) => ds.reduce((s, d) => s + (mockStatValue(t, 'apple_first_time_downloads', d) ?? 0), 0) / ds.length;
+    expect(avg(['2026-09-06', '2026-09-13', '2026-09-20', '2026-09-27'])).toBeLessThan(avg(['2026-09-04', '2026-09-11', '2026-09-18', '2026-09-25']));
+  });
+
+  it('is null for Apple sessions of promo (below threshold)', () => {
+    expect(mockStatValue(FIXTURE_IDS.apple.promo, 'apple_active_devices', '2026-10-01')).toBeNull();
+    expect(mockStatValue(FIXTURE_IDS.apple.promo, 'apple_first_time_downloads', '2026-10-01')).not.toBeNull();
   });
 });

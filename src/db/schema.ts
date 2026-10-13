@@ -1,4 +1,5 @@
-import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import type { StatsCursor, StatsReason } from '@/lib/domain/stats/types';
 import type { AccountHealth, AuditAction, SnapshotError, StoreSnapshot } from '@/lib/domain/types';
 
 // db-schema.md §1. Timestamps are integer ms; ids are random UUIDs except hash-keyed rows.
@@ -84,6 +85,7 @@ export const storeAccounts = sqliteTable(
       .$type<AccountHealth>()
       .notNull()
       .$defaultFn(() => ({})),
+    gcsBucketId: text('gcs_bucket_id'), // Google only, 'pubsite_prod_rev_<digits>'; not a secret (stats.md §6)
     createdById: text('created_by_id').references(() => users.id, { onDelete: 'set null' }),
     createdAt: created(),
     updatedAt: updated(),
@@ -180,15 +182,76 @@ export const auditLog = sqliteTable(
   ],
 );
 
+const STATS_SOURCES = ['apple_analytics', 'play_overview', 'play_country'] as const;
+
+/** One usage-stats summary row per store app: what pages read (stats.md §2). Errors never erase values. */
+export const appStats = sqliteTable(
+  'app_stats',
+  {
+    storeAppId: text('store_app_id')
+      .primaryKey()
+      .references(() => storeApps.id, { onDelete: 'cascade' }),
+    status: text('status', { enum: ['ok', 'pending', 'needs_setup', 'error'] }).notNull(), // most severe metric state
+    reason: text('reason').$type<StatsReason | null>(), // reason of that state (pane alert); null when ok
+    downloadsReason: text('downloads_reason').$type<StatsReason | null>(), // per metric: why n/a or degraded
+    activeReason: text('active_reason').$type<StatsReason | null>(),
+    downloads30d: integer('downloads_30d'), // Apple first-time downloads | Play daily user installs
+    downloadsDays: integer('downloads_days'), // days of data inside the window (<= 30)
+    downloadsAsOf: text('downloads_as_of'), // 'YYYY-MM-DD' window end (UTC Apple, PT Google)
+    redownloads30d: integer('redownloads_30d'), // Apple only
+    activeDevices: integer('active_devices'), // Apple rounded daily average | Play latest
+    activeDays: integer('active_days'),
+    activeAsOf: text('active_as_of'),
+    source: text('source', { enum: STATS_SOURCES }),
+    error: text('error', { mode: 'json' }).$type<SnapshotError | null>(), // display only
+    cursor: text('cursor', { mode: 'json' })
+      .$type<StatsCursor>()
+      .notNull()
+      .$defaultFn(() => ({})), // never queried
+    computedAt: ts('computed_at'), // last successful computation
+    attemptedAt: ts('attempted_at').notNull(), // last attempt; drives the boot catch-up
+    manualAt: ts('manual_at'), // last "Refresh stats" (1/h throttle)
+    durationMs: integer('duration_ms').notNull().default(0),
+  },
+  (t) => [index('app_stats_attempted_idx').on(t.attemptedAt)],
+);
+
+/** Per-date values for incremental fetch and recomputation; pruned after 400 days by housekeeping. */
+export const appStatsDaily = sqliteTable(
+  'app_stats_daily',
+  {
+    storeAppId: text('store_app_id')
+      .notNull()
+      .references(() => storeApps.id, { onDelete: 'cascade' }),
+    metric: text('metric', {
+      enum: ['apple_first_time_downloads', 'apple_redownloads', 'apple_active_devices', 'play_user_installs', 'play_active_devices'],
+    }).notNull(),
+    date: text('date').notNull(), // 'YYYY-MM-DD', report time zone
+    value: integer('value').notNull(),
+    processingDate: text('processing_date').notNull(), // Apple instance processingDate | GCS generation
+    source: text('source', { enum: STATS_SOURCES }).notNull(),
+    fetchedAt: ts('fetched_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.storeAppId, t.metric, t.date] }),
+    index('app_stats_daily_date_idx').on(t.date),
+  ],
+);
+
 export type UserRow = typeof users.$inferSelect;
 export type NewUserRow = typeof users.$inferInsert;
 export type SessionRow = typeof sessions.$inferSelect;
 export type InviteRow = typeof invites.$inferSelect;
 /** Full row incl. secretEnc: only the registry may read secretEnc (ARCHITECTURE.md §4). */
 export type StoreAccountRow = typeof storeAccounts.$inferSelect;
+/** Every column but secretEnc (services/accounts.ts accountPublicColumns selects them explicitly, incl. gcsBucketId). */
 export type StoreAccountPublic = Omit<StoreAccountRow, 'secretEnc'>;
 export type ProductRow = typeof products.$inferSelect;
 export type StoreAppRow = typeof storeApps.$inferSelect;
 export type SnapshotRow = typeof snapshots.$inferSelect;
 export type AuditRow = typeof auditLog.$inferSelect;
 export type NewAuditRow = typeof auditLog.$inferInsert;
+export type AppStatsRow = typeof appStats.$inferSelect;
+export type NewAppStatsRow = typeof appStats.$inferInsert;
+export type AppStatsDailyRow = typeof appStatsDaily.$inferSelect;
+export type NewAppStatsDailyRow = typeof appStatsDaily.$inferInsert;

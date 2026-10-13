@@ -2,6 +2,7 @@ import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { RelativeTime } from '@/components/ui/relative-time';
+import type { StatsHealth } from '@/lib/domain/stats/present';
 import type { SystemHealth } from '@/lib/services/health';
 import { formatBytes, formatDuration } from './format';
 
@@ -14,7 +15,37 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
-export function SystemCard({ system, now }: { system: SystemHealth; now: number }) {
+/** Only rendered while the stats job is enabled: `STATS_ENABLED=false` hides all stats UI (stats.md §7). */
+function StatsJobCard({ stats, now }: { stats: StatsHealth; now: number }) {
+  const c = stats.lastCounts;
+  return (
+    <Card>
+      <CardHeader
+        title="Usage stats"
+        actions={
+          <Badge tone={stats.running ? 'info' : 'success'}>{stats.running ? 'running now' : 'idle'}</Badge>
+        }
+      />
+      <CardBody className="space-y-3">
+        <dl className="divide-y divide-gray-100">
+          <Row label="Schedule">{`daily (${stats.cron ?? 'STATS_CRON'}, UTC)`}</Row>
+          <Row label="Last run">{stats.lastStart ? <RelativeTime value={stats.lastStart} now={now} /> : 'not yet'}</Row>
+          <Row label="Next run">{stats.nextRun ? <RelativeTime value={stats.nextRun} now={now} /> : 'n/a'}</Row>
+          <Row label="Last result">
+            {c
+              ? `${c.ok} ok, ${c.pending} pending, ${c.needsSetup} setup needed, ${c.error} failed, ${c.deferred} deferred`
+              : 'n/a'}
+          </Row>
+          <Row label="Stale apps">
+            {stats.staleApps === 0 ? '0' : <Badge tone="warning">{stats.staleApps} not refreshed for over 7 days</Badge>}
+          </Row>
+        </dl>
+      </CardBody>
+    </Card>
+  );
+}
+
+export function SystemCard({ system, now, stats }: { system: SystemHealth; now: number; stats?: StatsHealth | null }) {
   const s = system.scheduler;
   return (
     <div className="grid gap-4 lg:grid-cols-2">
@@ -77,6 +108,7 @@ export function SystemCard({ system, now }: { system: SystemHealth; now: number 
           </dl>
         </CardBody>
       </Card>
+      {stats?.enabled ? <StatsJobCard stats={stats} now={now} /> : null}
     </div>
   );
 }

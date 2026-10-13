@@ -29,6 +29,11 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           <Link href="/?attention=1" className={buttonClass(attentionOnly ? 'primary' : 'secondary', 'sm')} aria-current={attentionOnly ? 'page' : undefined}>
             Needs attention
           </Link>
+          {actor.role === 'admin' ? (
+            <Link href="/products/new" className={buttonClass('secondary', 'sm')}>
+              New product
+            </Link>
+          ) : null}
         </div>
       </div>
       {empty ? (

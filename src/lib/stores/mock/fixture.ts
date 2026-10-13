@@ -1,3 +1,5 @@
+import { parseDate } from '@/lib/domain/stats/dates';
+import type { AppleReportKind, StatsMetric } from '@/lib/domain/stats/types';
 import type {
   AppleAppSummary,
   AppleBetaGroup,
@@ -43,9 +45,49 @@ export interface MockGoogleApp {
   openEdit: { id: string; accountId: string } | null;
 }
 
+/** One ONGOING analytics report request in the mock world (docs/design/stats.md §8). */
+export interface MockAppleStatsRequest {
+  id: string;
+  stoppedDueToInactivity: boolean;
+  /** ms when the request was created; null = long before the world started (MOCK_STATS.historyDays of instances) */
+  createdAt: number | null;
+}
+
+/** An extra instance added by the 'apple.instance.republish' fault: an existing processingDate, corrected values. */
+export interface MockAppleRepublish {
+  report: AppleReportKind;
+  instanceId: string;
+  processingDate: string;
+  /** multiplier on mockStatValue for the dates it holds */
+  factor: number;
+}
+
+/** Apple usage-stats state of one app (keyed by app id; mutated by the mock adapter). */
+export interface MockAppleStats {
+  request: MockAppleStatsRequest | null;
+  /** ensureStatsSetup POST: 'forbidden' → 403 FORBIDDEN_ERROR with the observed body */
+  setup: 'ok' | 'forbidden';
+  /** App Sessions has no rows (< 5 devices): the active metric is n/a below_threshold */
+  sessionsBelowThreshold: boolean;
+  republished: MockAppleRepublish[];
+}
+
+/** Play statistics export of one package (keyed by package name, not account). */
+export interface MockGoogleStats {
+  /** which installs file exists per month: overview (+ country), country only, or none */
+  file: 'overview' | 'country' | null;
+}
+
+export interface MockStatsSeed {
+  apple: Record<string /* appId */, MockAppleStats>;
+  google: Record<string /* packageName */, MockGoogleStats>;
+}
+
 export interface MockSeed {
   apple: Record<string /* appId */, MockAppleApp>;
   google: Record<string /* packageName */, MockGoogleApp>;
+  /** usage stats (docs/design/stats.md §8) */
+  stats: MockStatsSeed;
 }
 
 export interface MockScheduledTransition {
@@ -76,6 +118,9 @@ export interface MockWorld extends MockSeed {
   /** injected failures */
   faults: MockFault[];
 }
+
+/** The mock adapters' shared preamble (call log, bad-credential auth, due transitions, injected faults). */
+export type MockBegin = (op: string, args: unknown[]) => MockWorld;
 
 // ── Fixture ids ────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -503,6 +548,120 @@ function googleKiosk(): MockGoogleApp {
   };
 }
 
+// ── Usage stats (docs/design/stats.md §8) ──────────────────────────────────────────────────────────────────
+
+/** Mock usage-stats timing and special values. */
+export const MOCK_STATS = {
+  /** one Apple instance per mock day at 06:00 UTC (after the 04:30 cron: a scheduled run sees D−1 as newest) */
+  instanceHourUtc: 6,
+  /** instance D holds D−2 (final) and D−1 (provisional: value × this factor, replaced the next day) */
+  provisionalFactor: 0.9,
+  /** a request created in the mock gets its first instance 3 × reviewDelayMs later (collecting until then) */
+  firstInstanceDelayReviews: 3,
+  /** a request with createdAt null has this many days of instances */
+  historyDays: 40,
+  /** Play: newest date in the export = todayPT − 4 */
+  playLagDays: 4,
+  /** Play bucket ids the mock rejects: permission / not_found; any other valid id works */
+  bucketForbidden: 'pubsite_prod_rev_403',
+  bucketNotFound: 'pubsite_prod_rev_404',
+  /** Play: countries of the per-country file */
+  playCountries: ['US', 'DE', 'CZ'],
+} as const;
+
+/**
+ * The analytics reports a mock request lists (ids `r<n>-<requestId>`). Names and categories as observed live on
+ * 2026-10-13 (docs/research/apple-analytics-reports.md "Live observations"; every entry is in reports-page.json).
+ */
+export const MOCK_ANALYTICS_REPORTS: readonly { n: number; name: string; category: string }[] = [
+  { n: 4, name: 'App Store Discovery and Engagement Standard', category: 'APP_STORE_ENGAGEMENT' },
+  { n: 5, name: 'App Store Discovery and Engagement Detailed', category: 'APP_STORE_ENGAGEMENT' },
+  { n: 12, name: 'App Downloads Standard', category: 'COMMERCE' },
+  { n: 13, name: 'App Downloads Detailed', category: 'COMMERCE' },
+  { n: 21, name: 'App Store Installation and Deletion Standard', category: 'APP_USAGE' },
+  { n: 22, name: 'App Store Installation and Deletion Detailed', category: 'APP_USAGE' },
+  { n: 25, name: 'App Sessions Standard', category: 'APP_USAGE' },
+  { n: 26, name: 'App Sessions Detailed', category: 'APP_USAGE' },
+  { n: 30, name: 'App Opt In', category: 'APP_USAGE' },
+  { n: 31, name: 'Platform App Installs', category: 'APP_USAGE' },
+  { n: 64, name: 'App Sessions Context', category: 'FRAMEWORK_USAGE' },
+];
+
+const STATS_REQUEST_IDS = {
+  tickets: '6f1c0a00-5d1e-4c2a-9b00-000000000001',
+  promo: '6f1c0a00-5d1e-4c2a-9b00-000000000004',
+  kiosk: '6f1c0a00-5d1e-4c2a-9b00-000000000005',
+} as const;
+
+function appleStats(request: MockAppleStatsRequest | null, extra: Partial<MockAppleStats> = {}): MockAppleStats {
+  return { request, setup: 'ok', sessionsBelowThreshold: false, republished: [], ...extra };
+}
+
+/**
+ * Apple: tickets ONGOING with 40 days of instances; scanner none (POST succeeds, collecting until the first
+ * instance); wallet none and the POST is refused (403); promo below threshold (active n/a); kiosk stopped due to
+ * inactivity (recreate). Google: tickets overview, scanner country only, wallet no files, kiosk overview.
+ */
+function statsSeed(): MockStatsSeed {
+  const a = FIXTURE_IDS.apple;
+  const g = FIXTURE_IDS.google;
+  return {
+    apple: {
+      [a.tickets]: appleStats({ id: STATS_REQUEST_IDS.tickets, stoppedDueToInactivity: false, createdAt: null }),
+      [a.scanner]: appleStats(null),
+      [a.wallet]: appleStats(null, { setup: 'forbidden' }),
+      [a.promo]: appleStats(
+        { id: STATS_REQUEST_IDS.promo, stoppedDueToInactivity: false, createdAt: null },
+        { sessionsBelowThreshold: true },
+      ),
+      [a.kiosk]: appleStats({ id: STATS_REQUEST_IDS.kiosk, stoppedDueToInactivity: true, createdAt: null }),
+    },
+    google: {
+      [g.tickets]: { file: 'overview' },
+      [g.scanner]: { file: 'country' },
+      [g.wallet]: { file: null },
+      [g.kiosk]: { file: 'overview' },
+    },
+  };
+}
+
+/** FNV-1a 32-bit → [0, 1). Deterministic across runs and platforms. */
+function hash01(s: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h / 0x1_0000_0000;
+}
+
+/** Typical daily magnitude per metric (scaled 0.5–2× per app). */
+const MOCK_STAT_BASE: Record<StatsMetric, number> = {
+  apple_first_time_downloads: 120,
+  apple_redownloads: 25,
+  apple_active_devices: 900,
+  play_user_installs: 80,
+  play_active_devices: 15_000,
+};
+
+/** Sunday … Saturday */
+const WEEKDAY_FACTOR = [0.8, 1, 1.05, 1.05, 1.1, 1.15, 0.9] as const;
+
+/**
+ * Deterministic mock value of one metric on one date for a store ref (Apple app id | package name): a per-app
+ * scale, a weekday curve and ±15 % daily noise, all from a hash of ref + metric + date. `play_active_devices` is a
+ * stock (±2 %, flat week). Apple sessions of promo are always null (below threshold).
+ */
+export function mockStatValue(ref: string, metric: StatsMetric, date: string): number | null {
+  if (metric === 'apple_active_devices' && ref === FIXTURE_IDS.apple.promo) return null;
+  const scale = 0.5 + hash01(`${ref}|${metric}`) * 1.5;
+  const weekday = new Date(parseDate(date)).getUTCDay();
+  const stock = metric === 'play_active_devices';
+  const weekdayFactor = stock ? 1 : (WEEKDAY_FACTOR[weekday] ?? 1);
+  const noise = stock ? 0.98 + hash01(`${ref}|${metric}|${date}`) * 0.04 : 0.85 + hash01(`${ref}|${metric}|${date}`) * 0.3;
+  return Math.max(0, Math.round(MOCK_STAT_BASE[metric] * scale * weekdayFactor * noise));
+}
+
 /** A fresh, deeply independent copy of the seed on every call. */
 export function seedFixture(): MockSeed {
   const ids = FIXTURE_IDS;
@@ -520,5 +679,6 @@ export function seedFixture(): MockSeed {
       [ids.google.wallet]: googleWallet(),
       [ids.google.kiosk]: googleKiosk(),
     },
+    stats: statsSeed(),
   };
 }

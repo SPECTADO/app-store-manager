@@ -33,6 +33,8 @@ describe('env', () => {
     expect(e.TRUST_PROXY).toBe(false);
     expect(e.MOCK_REVIEW_SECONDS).toBe(20);
     expect(e.LOG_LEVEL).toBe('info');
+    expect(e.STATS_ENABLED).toBe(true);
+    expect(e.STATS_CRON).toBe('30 4 * * *');
     expect(e.BOOTSTRAP_ADMIN_EMAIL).toBeUndefined();
     expect(e.STORE_MANAGER_MASTER_KEY).toEqual(Buffer.from(KEY_HEX, 'hex'));
   });
@@ -56,6 +58,18 @@ describe('env', () => {
     expect(issues({ ...base, STORE_MODE: 'prod' })).toContain('STORE_MODE');
     expect(issues({ ...base, TRUST_PROXY: 'maybe' })).toContain('TRUST_PROXY');
     expect(issues({ ...base, BASE_URL: 'ftp://x' })).toContain('BASE_URL');
+  });
+
+  it('parses the usage-stats switches and checks STATS_CRON has 5 fields', () => {
+    const e = parseEnv({ ...base, STATS_ENABLED: 'false', STATS_CRON: ' 0  5 * * 1-5 ' });
+    expect(e.STATS_ENABLED).toBe(false);
+    expect(e.STATS_CRON).toBe('0 5 * * 1-5');
+    expect(parseEnv({ ...base, STATS_CRON: '' }).STATS_CRON).toBe('30 4 * * *');
+    expect(parseEnv({ ...base, STATS_CRON: '*/15 * * * MON' }).STATS_CRON).toBe('*/15 * * * MON');
+    expect(issues({ ...base, STATS_CRON: '0 30 4 * * *' })).toContain('STATS_CRON must be a 5-field cron expression');
+    expect(issues({ ...base, STATS_CRON: '30 4 * *' })).toContain('STATS_CRON');
+    expect(issues({ ...base, STATS_CRON: '30 4 * * $(x)' })).toContain('STATS_CRON');
+    expect(issues({ ...base, STATS_ENABLED: 'sometimes' })).toContain('STATS_ENABLED');
   });
 
   it('parses the master key as hex, base64 or base64url and rejects wrong lengths', () => {

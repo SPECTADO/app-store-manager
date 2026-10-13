@@ -13,6 +13,7 @@ import type {
   AppleVersion,
 } from '@/lib/stores/apple/types';
 import type { ProgressFn, StoreErrorKind } from '@/lib/stores/errors';
+import { createMockAppleStatsMethods } from './apple-stats';
 import { MOCK_BAD_APPLE_KEY_ID, type MockAppleApp, type MockWorld } from './fixture';
 import {
   APPLE_CLOSED_STATES,
@@ -164,6 +165,8 @@ export function createMockAppleStore(opts: MockAppleOptions): AppleStore {
   }
 
   return {
+    ...createMockAppleStatsMethods(begin),
+
     async testConnection() {
       begin('testConnection', []);
     },

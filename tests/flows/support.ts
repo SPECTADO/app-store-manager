@@ -6,7 +6,7 @@ import type { Actor, Bucket, SnapshotEntry } from '@/lib/domain/types';
 import { createAppleAccount, createGoogleAccount } from '@/lib/services/accounts';
 import { createProduct, linkAppleApp, linkGoogleApp } from '@/lib/services/products';
 import type { StoreName } from '@/lib/stores/errors';
-import { mockCredentials } from '@/lib/stores/mock/credentials';
+import { mockCredentials, mockGoogleCredentials } from '@/lib/stores/mock/credentials';
 import { type MockWorld, seedFixture } from '@/lib/stores/mock/fixture';
 import { createMockWorld } from '@/lib/stores/mock/world';
 import { createTestDb } from '@/test/db';
@@ -75,6 +75,24 @@ export async function connectAccounts(admin: Actor): Promise<Accounts> {
   });
   const google = await createGoogleAccount(admin, { label: 'Acme Play console', secret: creds.google });
   return { apple: apple.id, google: google.id };
+}
+
+/** Client email of the second mock Play account (distinct from MOCK_GOOGLE_CLIENT_EMAIL, so it is a new account). */
+export const SECOND_GOOGLE_CLIENT_EMAIL = 'mock-sa-2@mock.iam.gserviceaccount.com';
+
+/**
+ * A second Google account (usage stats flow: a per-account bucket id). Same throwaway key shape as
+ * `connectAccounts`, but with a distinct `client_email`, which is what makes it another account.
+ */
+export async function connectSecondGoogle(
+  admin: Actor,
+  label = 'Acme Play console 2',
+  gcsBucketId: string | null = null,
+): Promise<string> {
+  const base = mockGoogleCredentials();
+  const json = { ...(JSON.parse(base.serviceAccountJson) as Record<string, unknown>), client_email: SECOND_GOOGLE_CLIENT_EMAIL };
+  const secret = { clientEmail: SECOND_GOOGLE_CLIENT_EMAIL, serviceAccountJson: JSON.stringify(json, null, 2) };
+  return (await createGoogleAccount(admin, { label, secret, gcsBucketId })).id;
 }
 
 export interface LinkedProduct {

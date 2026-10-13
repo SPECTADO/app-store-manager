@@ -364,3 +364,23 @@ MOCK (`src/lib/stores/mock/*`), choices the table above left open:
   uncached adapters for the test-connection-before-save of new accounts.
 - The contract suites call `t.skip()` at runtime for mutation cases (`it.runIf(ctx.mutations)` cannot see a
   context assigned in `beforeAll`).
+
+## 7. Usage stats methods (v1.1, 2026-10-13; [stats.md](stats.md) §3)
+- `AppleStore.findStatsRequest(appId)` (read; non-stopped ONGOING request preferred), `ensureStatsSetup(appId,
+  existing)` (**mutation**, ADR-0019: DELETE a stopped request, POST ONGOING; 409 → re-list; 403 → `permission`
+  with code `FORBIDDEN_ERROR`; called only by `sync/stats-app.ts`), `fetchStats(input)` (reports by category +
+  name, cached ids re-resolved once on 404; DAILY instances newest 40, unseen ids only; per instance the segments
+  list, then each pre-signed URL through `download.ts fetchBytes` **without** an Authorization header; size and,
+  when 32 hex chars, MD5 checked; an expired URL re-lists segments once; a failed instance is skipped and retried
+  next run). Per-report errors come back as `{ error }` outcomes (REPORT_NOT_FOUND / REPORT_AMBIGUOUS /
+  REPORT_FORMAT); a 429 is thrown as `rate_limited` and never retried.
+- `GoogleStore.fetchStats({ pkg, bucket, months, known })`: `google/live/gcs.ts` mints a second token for the
+  same service account with the read-only storage scope only (`GCS_READ_SCOPE`, the only place it is named);
+  `objects.list` per month, `_overview.csv` preferred over `_country.csv`, a download only for a changed
+  generation. List 403 → `permission`, list 404 → `not_found` code `notFound`, an object gone after listing →
+  `not_found` code `GCS_OBJECT_NOT_FOUND`, a bad file → `unknown` code `format`.
+- `src/lib/stores/download.ts`: `fetchBytes` (size caps 50 MiB Apple segment / 32 MiB GCS object, 60 s timeout,
+  transient errors retried twice, error messages carry the host only) and `gunzipBytes` (256 MiB output cap).
+- MOCK (`mock/apple-stats.ts`, `mock/google-stats.ts`): deterministic from the world clock and `mockStatValue`;
+  seeds per [stats.md](stats.md) §8; extra fault hooks `apple.instance.republish` and `fetchStats.instance`;
+  downloads logged as `fetchStats.instance` / `fetchStats.download` calls.

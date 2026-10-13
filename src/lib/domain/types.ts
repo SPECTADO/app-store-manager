@@ -45,6 +45,16 @@ export interface Actor {
   role: Role;
 }
 
+/**
+ * The scheduler as the author of an audited store mutation (stats.md §6, ADR-0019): written as `userId null`,
+ * `userEmail 'system (scheduler)'`; the audit page shows "System". Only `audit/audit.ts` defines the instance.
+ */
+export interface SystemActor {
+  kind: 'system';
+  id: null;
+  email: 'system (scheduler)';
+}
+
 // ── Snapshot entries (domain-model.md §2) ──────────────────────────────────────────────────────────────────
 
 export type SnapshotRollout =
@@ -199,6 +209,7 @@ export type AuditAction =
   | 'account.secret_replace'
   | 'account.rename'
   | 'account.delete'
+  | 'account.bucket_set'
   | 'product.create'
   | 'product.rename'
   | 'product.delete'
@@ -218,6 +229,7 @@ export type AuditAction =
   | 'apple.release.item_remove'
   | 'apple.release.release'
   | 'apple.release.phased_set'
+  | 'apple.stats.setup'
   | 'google.track.promote'
   | 'google.release.submit'
   | 'google.release.rollout'

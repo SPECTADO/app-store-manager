@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { Badge } from '@/components/ui/badge';
 import { BucketChip } from '@/components/ui/bucket-chip';
+import { StatsLines } from '@/components/stats/stats-lines';
 import { SyncAge } from '@/components/ui/sync-age';
 import type { DashboardCell } from '@/lib/domain/dashboard';
 import type { SnapshotEntry } from '@/lib/domain/types';
@@ -71,6 +72,7 @@ export function StoreCell({ cell, productId, now }: StoreCellProps) {
           </dd>
         </div>
       </dl>
+      <StatsLines stats={cell.stats} />
       {attention.length > 0 ? (
         <ul className="flex flex-wrap gap-1" aria-label="Attention">
           {attention.map((e) => (

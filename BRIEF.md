@@ -60,3 +60,25 @@ push releases through review to the public.
   a release through submit → release on both stores, with every action in the audit log.
 - Unit and contract tests pass in CI-less `npm test`; docs (README, ARCHITECTURE.md,
   ADRs) describe what was built.
+
+## Amendment 2026-10-13: basic usage stats (v1.1)
+
+Agreed with the owner after research (docs/research/apple-analytics-reports.md,
+google-play-reporting.md, stats-definitions.md).
+
+- Per store app, two numbers, refreshed **once a day** by the scheduler and shown on the
+  dashboard and product page with an "as of <date>" stamp and a tooltip stating the definition:
+  - **Apple "Downloads (30d)"**: sum of first-time downloads over the last 30 complete days from
+    the Analytics Reports API "App Store Downloads" daily report (redownloads stored separately).
+  - **Apple "Avg. daily active devices (30d)"**: average of the daily Unique Devices sums from the
+    "App Sessions" report; opted-in users only, 5-day lag. Never labelled "active users".
+  - **Google "Installs (30d)"**: sum of Daily User Installs over the last 30 dates from the Play
+    statistics export in Cloud Storage (`stats/installs/installs_<pkg>_<yyyyMM>_*.csv`).
+  - **Google "Active devices (30d)"**: latest "Installs on active devices" from the same export.
+- Setup the tool performs or asks for: an ONGOING analytics report request per Apple app
+  (created by the tool, needs an Admin-role key; a 403 is shown as a setup hint, not an error
+  loop); a per-Google-account Cloud Storage bucket id (`pubsite_prod_rev_…`) entered by an
+  admin; the service account needs "View app information" and the read-only storage scope.
+- Mock mode produces deterministic stats. Missing data shows "n/a" with the reason.
+- Out of scope: Play Reporting API distinct users, Apple Sales Reports (vendor number),
+  per-country or per-version breakdowns, charts.

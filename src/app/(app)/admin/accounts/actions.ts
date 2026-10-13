@@ -9,6 +9,7 @@ import { env } from '@/lib/env';
 import {
   accountLabelSchema,
   appleSecretSchema,
+  bucketIdSchema,
   createAppleAccountSchema,
   createGoogleAccountSchema,
   createAppleAccount,
@@ -18,6 +19,7 @@ import {
   googleSecretSchema,
   renameAccount,
   replaceSecret,
+  setBucketId,
   testConnection,
 } from '@/lib/services/accounts';
 import { mockAppleCredentials, mockGoogleCredentials } from '@/lib/stores/mock/credentials';
@@ -49,7 +51,11 @@ export async function createAppleAccountAction(_prev: ActionResult, form: FormDa
 
 export async function createGoogleAccountAction(_prev: ActionResult, form: FormData): Promise<ActionResult> {
   const actor = await requireAdmin();
-  const parsed = await createGoogleAccountSchema.safeParseAsync({ label: text(form, 'label'), secret: text(form, 'secret') });
+  const parsed = await createGoogleAccountSchema.safeParseAsync({
+    label: text(form, 'label'),
+    secret: text(form, 'secret'),
+    gcsBucketId: text(form, 'gcsBucketId'),
+  });
   if (!parsed.success) return fromZod(parsed.error);
   let id: string;
   try {
@@ -87,6 +93,27 @@ export async function replaceSecretAction(_prev: ActionResult, form: FormData): 
   }
   revalidatePath(`/admin/accounts/${id.data}`);
   return okResult('Secret replaced. The connection test passed');
+}
+
+/**
+ * Sets or clears the Play statistics bucket of a Google account (stats.md §6). Accepts the bucket id or the
+ * `gs://…` URI Play Console copies; empty clears. Audited `account.bucket_set`.
+ */
+export async function setBucketIdAction(_prev: ActionResult, form: FormData): Promise<ActionResult> {
+  const actor = await requireAdmin();
+  const parsed = z.object({ accountId, gcsBucketId: bucketIdSchema }).safeParse({
+    accountId: text(form, 'accountId'),
+    gcsBucketId: text(form, 'gcsBucketId'),
+  });
+  if (!parsed.success) return fromZod(parsed.error);
+  let bucketId: string | null;
+  try {
+    ({ bucketId } = await setBucketId(actor, parsed.data.accountId, parsed.data.gcsBucketId ?? ''));
+  } catch (e) {
+    return fromStoreError(e);
+  }
+  revalidatePath('/admin/accounts', 'layout');
+  return okResult(bucketId ? `Bucket saved: ${bucketId}` : 'Bucket cleared');
 }
 
 function notFound(): ActionResult {

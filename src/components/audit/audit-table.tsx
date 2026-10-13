@@ -3,6 +3,9 @@ import { Table, TBody, Td, Th, THead, Tr } from '@/components/ui/table';
 import { auditDisplayState } from '@/lib/services/audit-queries';
 import { OutcomeChip } from './outcome-chip';
 
+/** The scheduler's audit identity (audit.ts SYSTEM_ACTOR): shown as "System". */
+const SYSTEM_EMAIL = 'system (scheduler)';
+
 function stamp(d: Date): string {
   return d.toISOString().slice(0, 19).replace('T', ' ');
 }
@@ -76,7 +79,7 @@ export function AuditTable({ rows, now }: { rows: AuditRow[]; now: number }) {
         {rows.map((row) => (
           <Tr key={row.id}>
             <Td className="whitespace-nowrap">{stamp(row.at)}</Td>
-            <Td>{row.userEmail}</Td>
+            <Td>{row.userId === null && row.userEmail === SYSTEM_EMAIL ? 'System' : row.userEmail}</Td>
             <Td className="font-mono text-xs">{row.action}</Td>
             <Td className="max-w-xs break-words">{row.target}</Td>
             <Td>

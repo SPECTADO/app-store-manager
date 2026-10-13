@@ -1,4 +1,6 @@
 /** Normalized Apple types (store-adapter.md §1). Adapters return these; src/lib/domain classifies them. */
+import type { AppleReportKind, StatsDailyRow } from '@/lib/domain/stats/types';
+import type { StoreErrorJson } from '@/lib/stores/errors';
 
 export type ISO = string;
 
@@ -150,4 +152,38 @@ export interface AppleCredentials {
 /** Encrypted secret payload (security.md §1). */
 export interface AppleSecretPayload {
   p8: string;
+}
+
+// ── Usage stats (docs/design/stats.md §3) ──────────────────────────────────────────────────────────────────
+
+/** An ONGOING analytics report request of one app. */
+export interface AppleStatsRequest {
+  id: string;
+  stoppedDueToInactivity: boolean;
+}
+
+export interface AppleStatsInput {
+  appId: string;
+  requestId: string;
+  /** cached report ids; a missing id is resolved by name (pickReport) */
+  reportIds: Partial<Record<AppleReportKind, string>>;
+  /** ingested instance ids (id → processingDate) are skipped; any other id is fetched, whatever its date */
+  seen: Partial<Record<AppleReportKind, Record<string, string>>>;
+  /** per report, newest first; default 40 (35-day retention) */
+  maxInstances?: number;
+}
+
+/** One report's outcome: its rows, or an error for this report only (report_not_found / ambiguous / format). */
+export type AppleReportOutcome =
+  | {
+      reportId: string;
+      rows: StatsDailyRow[];
+      /** only fully processed instances; a failed one is retried on the next run */
+      processed: { id: string; processingDate: string }[];
+    }
+  | { error: StoreErrorJson; candidates?: string[] };
+
+export interface AppleStatsResult {
+  reports: Record<AppleReportKind, AppleReportOutcome>;
+  rateLimit: AppleRateLimit | null;
 }

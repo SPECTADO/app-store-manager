@@ -24,6 +24,7 @@ import {
   mockCredentialsAction,
   renameAccountAction,
   replaceSecretAction,
+  setBucketIdAction,
   testConnectionAction,
 } from './actions';
 
@@ -87,13 +88,14 @@ describe('account actions', () => {
     expect(await createGoogleAccountAction(idle, form({ label: 'P2', secret: '{' }))).toMatchObject({ ok: false });
   });
 
-  it('replace requires the same identity', async () => {
+  it('replace requires the same team; the Key ID may rotate', async () => {
     const { id, creds } = await createApple();
     const other = mockAppleCredentials();
-    const refused = await replaceSecretAction(idle, form({ accountId: id, issuerId: other.issuerId, keyId: 'OTHERKEY01', p8: other.p8 }));
+    const refused = await replaceSecretAction(idle, form({ accountId: id, issuerId: other.issuerId, keyId: creds.keyId, p8: other.p8 }));
     expect(refused).toMatchObject({ ok: false, error: { kind: 'guard' } });
-    const ok = await replaceSecretAction(idle, form({ accountId: id, issuerId: other.issuerId, keyId: creds.keyId, p8: other.p8 }));
+    const ok = await replaceSecretAction(idle, form({ accountId: id, issuerId: creds.issuerId, keyId: 'ADMINKEY01', p8: other.p8 }));
     expect(ok.ok).toBe(true);
+    expect(database.select().from(storeAccounts).get()?.keyIdentity).toBe('ADMINKEY01');
   });
 
   it('delete is C2: the typed label is checked server-side', async () => {
@@ -162,5 +164,44 @@ describe('page props carry no secret (security.md §2)', () => {
       googleKey.private_key_id,
     ];
     for (const needle of needles) expect(json).not.toContain(needle);
+  });
+});
+
+describe('Play statistics bucket actions (stats.md §6)', () => {
+  it('Google create accepts an optional bucket (gs:// URI normalised) and rejects a bad one', async () => {
+    const g = mockGoogleCredentials();
+    const bad = await createGoogleAccountAction(idle, form({ label: 'Play', secret: g.serviceAccountJson, gcsBucketId: 'my-bucket' }));
+    expect(bad).toMatchObject({ ok: false, error: { kind: 'validation', fieldErrors: { gcsBucketId: expect.any(Array) } } });
+    const url = await redirectOf(
+      createGoogleAccountAction(idle, form({ label: 'Play', secret: g.serviceAccountJson, gcsBucketId: 'gs://pubsite_prod_rev_12/stats' })),
+    );
+    const id = url.split('/').pop() ?? '';
+    expect(database.select().from(storeAccounts).where(eq(storeAccounts.id, id)).get()?.gcsBucketId).toBe('pubsite_prod_rev_12');
+  });
+
+  it('setBucketIdAction: admin only, validated, audited, empty clears', async () => {
+    const g = mockGoogleCredentials();
+    const url = await redirectOf(createGoogleAccountAction(idle, form({ label: 'Play', secret: g.serviceAccountJson })));
+    const id = url.split('/').pop() ?? '';
+    expect(await setBucketIdAction(idle, form({ accountId: id, gcsBucketId: 'gs://pubsite_prod_rev_99/' }))).toEqual({
+      ok: true,
+      message: 'Bucket saved: pubsite_prod_rev_99',
+    });
+    expect(await setBucketIdAction(idle, form({ accountId: id, gcsBucketId: 'pubsite_prod_rev_x' }))).toMatchObject({
+      ok: false,
+      error: { kind: 'validation', fieldErrors: { gcsBucketId: expect.any(Array) } },
+    });
+    expect(await setBucketIdAction(idle, form({ accountId: id, gcsBucketId: '' }))).toEqual({ ok: true, message: 'Bucket cleared' });
+    expect(database.select().from(auditLog).all().filter((a) => a.action === 'account.bucket_set').map((a) => a.params)).toEqual([
+      { from: null, to: 'pubsite_prod_rev_99' },
+      { from: 'pubsite_prod_rev_99', to: null },
+    ]);
+    const { id: appleId } = await createApple();
+    expect(await setBucketIdAction(idle, form({ accountId: appleId, gcsBucketId: 'pubsite_prod_rev_1' }))).toMatchObject({
+      ok: false,
+      error: { kind: 'guard', message: 'Only Google accounts have a Cloud Storage bucket' },
+    });
+    jar[sessionCookieName()] = createSession(insertMember(database).id).token;
+    expect(await redirectOf(setBucketIdAction(idle, form({ accountId: id, gcsBucketId: 'pubsite_prod_rev_1' })))).toBe('/?denied=admin');
   });
 });

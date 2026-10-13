@@ -9,6 +9,10 @@ import { mockCredentials } from '@/lib/stores/mock/credentials';
 import { FIXTURE_IDS } from '@/lib/stores/mock/fixture';
 import { createMockWorld, mockWorld } from '@/lib/stores/mock/world';
 import { refreshApp } from '@/lib/sync/sync-app';
+import { runtime } from '@/lib/runtime';
+import type { GoogleStore } from '@/lib/stores/google/interface';
+import { adapterCacheKey } from '@/lib/stores/registry';
+import { eq } from 'drizzle-orm';
 import { insertMember } from '@/test/actors';
 import { createTestDb } from '@/test/db';
 import { createFakeClock } from '@/test/fake-clock';
@@ -19,7 +23,7 @@ vi.mock('next/headers', () => ({
 }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 
-import { refreshAppAction } from './actions';
+import { refreshAppAction, refreshStatsAction } from './actions';
 import { addTesterAction, declareEncryptionAction } from './apple/actions';
 import { promoteToTrackAction } from './google/actions';
 
@@ -123,5 +127,47 @@ describe('promoteToTrackAction', () => {
       error: { kind: 'state_conflict' },
     });
     expect(await promoteToTrackAction(idleResult, form({ ...base, expectSuperseded: '["334"]' }))).toMatchObject({ ok: true });
+  });
+});
+
+describe('refreshStatsAction', () => {
+  /** A hand-built Google stats store (no S2 code): one empty month list. */
+  function injectGoogleStats(calls: string[]): void {
+    database.update(storeAccounts).set({ gcsBucketId: 'pubsite_prod_rev_1' }).where(eq(storeAccounts.id, google.storeAccountId)).run();
+    const account = database.select().from(storeAccounts).where(eq(storeAccounts.id, google.storeAccountId)).get();
+    if (!account) throw new Error('account missing');
+    const fake = {
+      verifyPackage: async () => undefined,
+      fetchStats: async (input: { months: string[] }) => {
+        calls.push('fetchStats');
+        return { months: input.months.map((month) => ({ month, object: null, file: null, generation: null, changed: false, rows: [] })) };
+      },
+    };
+    runtime().adapterCache.set(adapterCacheKey(account), fake as unknown as GoogleStore);
+  }
+
+  it('requires a session; a member may refresh; a second click within the hour is throttled', async () => {
+    const calls: string[] = [];
+    injectGoogleStats(calls);
+    const signedIn = { ...jar };
+    jar = {};
+    expect(await redirectOf(refreshStatsAction(idleResult, form({ storeAppId: google.id })))).toBe('/login');
+    jar = signedIn;
+    expect(await refreshStatsAction(idleResult, form({ storeAppId: google.id }))).toEqual({ ok: true, message: 'Stats refreshed. No data yet' });
+    expect(await refreshStatsAction(idleResult, form({ storeAppId: google.id }))).toMatchObject({
+      ok: false,
+      error: { kind: 'guard', message: expect.stringMatching(/^Stats were refreshed 0 min ago; try again in 60 min$/) },
+    });
+    expect(calls).toEqual(['fetchStats']);
+    expect(database.select().from(auditLog).all()).toHaveLength(0);
+  });
+
+  it('reports setup needed, validates input and refuses an unknown app', async () => {
+    expect(await refreshStatsAction(idleResult, form({ storeAppId: google.id }))).toMatchObject({
+      ok: true,
+      message: expect.stringContaining('Setup needed: Enter the Cloud Storage bucket id'),
+    });
+    expect(await refreshStatsAction(idleResult, form({}))).toMatchObject({ ok: false, error: { kind: 'validation' } });
+    expect(await refreshStatsAction(idleResult, form({ storeAppId: 'nope' }))).toMatchObject({ ok: false, error: { kind: 'guard' } });
   });
 });

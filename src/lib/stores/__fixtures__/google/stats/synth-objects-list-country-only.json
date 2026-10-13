@@ -1,0 +1,19 @@
+{
+  "items": [
+    {
+      "name": "stats/installs/installs_com.acme.tickets_202609_app_version.csv",
+      "generation": "1759300000000001",
+      "size": "40211"
+    },
+    {
+      "name": "stats/installs/installs_com.acme.tickets_202609_country.csv",
+      "generation": "1759300000000003",
+      "size": "18870"
+    },
+    {
+      "name": "stats/installs/installs_com.acme.tickets_202609_device.csv",
+      "generation": "1759300000000004",
+      "size": "90120"
+    }
+  ]
+}

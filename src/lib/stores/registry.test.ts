@@ -26,6 +26,7 @@ function account(over: Partial<StoreAccountRow> & Pick<StoreAccountRow, 'store'>
     issuerId: apple ? '6a0e3c1e-1111-4a6b-9a39-1f0c9a1d2b3c' : null,
     secretUpdatedAt: new Date('2026-10-01T00:00:00Z'),
     health: {},
+    gcsBucketId: null,
     createdById: null,
     createdAt: new Date('2026-10-01T00:00:00Z'),
     updatedAt: new Date('2026-10-01T00:00:00Z'),

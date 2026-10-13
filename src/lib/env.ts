@@ -28,6 +28,15 @@ export function parseMasterKey(raw: string): Buffer {
   return key;
 }
 
+/** Cron field characters croner accepts (digits, names, ranges, steps, lists, ?, L, W, #). */
+const CRON_FIELD = /^[\w*?/,#-]+$/;
+
+/** A 5-field cron expression (minute hour day-of-month month day-of-week); seconds are not allowed. */
+export function isFiveFieldCron(value: string): boolean {
+  const fields = value.trim().split(/\s+/);
+  return fields.length === 5 && fields.every((f) => CRON_FIELD.test(f));
+}
+
 const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
@@ -54,6 +63,14 @@ const envSchema = z
     SYNC_ENABLED: booleanString(true),
     SYNC_INTERVAL_MINUTES: z.coerce.number().int().min(1).max(59).default(10),
     MOCK_REVIEW_SECONDS: z.coerce.number().int().min(0).max(86_400).default(20),
+    /** usage stats (docs/design/stats.md §5): daily job, UI and manual refresh */
+    STATS_ENABLED: booleanString(true),
+    /** UTC, 5 fields; default 04:30 UTC daily */
+    STATS_CRON: z
+      .string()
+      .optional()
+      .transform((v) => (v === undefined || v.trim() === '' ? '30 4 * * *' : v.trim().replace(/\s+/g, ' ')))
+      .refine(isFiveFieldCron, { message: 'STATS_CRON must be a 5-field cron expression, e.g. "30 4 * * *"' }),
     LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error', 'silent']).default('info'),
   })
   .superRefine((v, ctx) => {

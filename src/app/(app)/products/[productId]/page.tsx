@@ -33,7 +33,7 @@ export default async function ProductPage({ params }: { params: Promise<{ produc
       ) : (
         <div className="grid gap-4 xl:grid-cols-2">
           {panes.map((v) => (
-            <StorePane key={v.app.id} productId={product.id} view={v} now={now} />
+            <StorePane key={v.app.id} productId={product.id} view={v} now={now} isAdmin={actor.role === 'admin'} />
           ))}
         </div>
       )}

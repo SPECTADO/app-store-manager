@@ -52,17 +52,18 @@ function FileOrPaste({
 export function AppleSecretFields({
   errors,
   idPrefix,
-  fixedKeyId,
+  initialKeyId,
   fill,
 }: {
   errors: Errors;
   idPrefix: string;
   /** replace: the Key ID is fixed to the stored one */
-  fixedKeyId?: string;
+  /** prefilled, editable (key rotation within the same team) */
+  initialKeyId?: string;
   fill?: { issuerId: string; keyId: string; p8: string } | null;
 }) {
   const [issuerId, setIssuerId] = useState('');
-  const [keyId, setKeyId] = useState(fixedKeyId ?? '');
+  const [keyId, setKeyId] = useState(initialKeyId ?? '');
   const [p8, setP8] = useState('');
   // A mock fill arrives as a prop; adopt it once per new value (state derived during render).
   const [seen, setSeen] = useState<typeof fill>(null);
@@ -83,7 +84,6 @@ export function AppleSecretFields({
           name="keyId"
           value={keyId}
           onChange={(e) => setKeyId(e.target.value)}
-          readOnly={fixedKeyId !== undefined}
           autoComplete="off"
         />
       </Field>

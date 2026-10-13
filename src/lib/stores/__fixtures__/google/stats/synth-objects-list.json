@@ -1,0 +1,39 @@
+{
+  "items": [
+    {
+      "name": "stats/installs/installs_com.acme.tickets_202609_app_version.csv",
+      "generation": "1759300000000001",
+      "size": "40211"
+    },
+    {
+      "name": "stats/installs/installs_com.acme.tickets_202609_carrier.csv",
+      "generation": "1759300000000002",
+      "size": "51122"
+    },
+    {
+      "name": "stats/installs/installs_com.acme.tickets_202609_country.csv",
+      "generation": "1759300000000003",
+      "size": "18870"
+    },
+    {
+      "name": "stats/installs/installs_com.acme.tickets_202609_device.csv",
+      "generation": "1759300000000004",
+      "size": "90120"
+    },
+    {
+      "name": "stats/installs/installs_com.acme.tickets_202609_language.csv",
+      "generation": "1759300000000005",
+      "size": "22001"
+    },
+    {
+      "name": "stats/installs/installs_com.acme.tickets_202609_os_version.csv",
+      "generation": "1759300000000006",
+      "size": "30440"
+    },
+    {
+      "name": "stats/installs/installs_com.acme.tickets_202609_overview.csv",
+      "generation": "1759300000000007",
+      "size": "6240"
+    }
+  ]
+}

@@ -20,3 +20,5 @@
 
 ADRs marked "proposed" were written by the integration package and wait for the owner's confirmation; change
 their status to Accepted (or supersede them) once confirmed.
+- [ADR-0018](0018-usage-stats-sources.md) — Usage stats come from Apple Analytics Reports and the Play statistics export, once a day
+- [ADR-0019](0019-stats-setup-outside-runstoreaction.md) — The scheduler creates Apple analytics report requests outside runStoreAction, as the System actor (proposed)

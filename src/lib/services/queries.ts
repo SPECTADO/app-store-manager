@@ -1,9 +1,11 @@
 import { asc, eq } from 'drizzle-orm';
-import { products, snapshots, storeAccounts, storeApps } from '@/db/schema';
+import { appStats, products, snapshots, storeAccounts, storeApps } from '@/db/schema';
 import type { SnapshotRow, StoreAppRow } from '@/db/schema';
 import { db } from '@/lib/db';
 import { type DashboardProductInput, type DashboardRow, buildDashboard } from '@/lib/domain/dashboard';
+import { type StatsRowInput, type StatsView, statsView } from '@/lib/domain/stats/present';
 import type { AccountHealth, Store } from '@/lib/domain/types';
+import { env } from '@/lib/env';
 
 /**
  * Read-only page queries (screens.md §3). Rows leave this module without `secretEnc`: accounts are selected
@@ -17,6 +19,8 @@ export interface ProductAppView {
   accountLabel: string;
   accountHealth: AccountHealth;
   snapshot: SnapshotPick | null;
+  /** usage stats from `app_stats` only (never a store call); `stats.enabled` is false when STATS_ENABLED is off */
+  stats: StatsView;
 }
 
 export interface ProductView {
@@ -26,7 +30,7 @@ export interface ProductView {
   google: ProductAppView | null;
 }
 
-function appViews(productId?: string): { productId: string; view: ProductAppView }[] {
+function appViews(now: number, productId?: string): { productId: string; view: ProductAppView }[] {
   const rows = db()
     .select({
       app: storeApps,
@@ -41,12 +45,33 @@ function appViews(productId?: string): { productId: string; view: ProductAppView
         durationMs: snapshots.durationMs,
       },
       snapshotAttempted: snapshots.attemptedAt,
+      // every column but the never-queried `cursor`
+      stats: {
+        status: appStats.status,
+        reason: appStats.reason,
+        downloadsReason: appStats.downloadsReason,
+        activeReason: appStats.activeReason,
+        downloads30d: appStats.downloads30d,
+        downloadsDays: appStats.downloadsDays,
+        downloadsAsOf: appStats.downloadsAsOf,
+        redownloads30d: appStats.redownloads30d,
+        activeDevices: appStats.activeDevices,
+        activeDays: appStats.activeDays,
+        activeAsOf: appStats.activeAsOf,
+        source: appStats.source,
+        error: appStats.error,
+        computedAt: appStats.computedAt,
+        attemptedAt: appStats.attemptedAt,
+      },
+      statsAttempted: appStats.attemptedAt,
     })
     .from(storeApps)
     .innerJoin(storeAccounts, eq(storeApps.storeAccountId, storeAccounts.id))
     .leftJoin(snapshots, eq(snapshots.storeAppId, storeApps.id))
+    .leftJoin(appStats, eq(appStats.storeAppId, storeApps.id))
     .where(productId ? eq(storeApps.productId, productId) : undefined)
     .all();
+  const statsEnabled = env().STATS_ENABLED;
   return rows.map((r) => ({
     productId: r.app.productId,
     view: {
@@ -55,13 +80,15 @@ function appViews(productId?: string): { productId: string; view: ProductAppView
       accountHealth: r.accountHealth,
       // a left join without a snapshot row yields all-null columns (attemptedAt is NOT NULL when a row exists)
       snapshot: r.snapshotAttempted ? (r.snapshot as SnapshotPick) : null,
+      // same for app_stats (attemptedAt is NOT NULL when a row exists); no row = "n/a · pending" (not_run)
+      stats: statsView(r.statsAttempted ? (r.stats as StatsRowInput) : null, r.app.store, statsEnabled, now),
     },
   }));
 }
 
 /** Dashboard rows (attention desc, then name). `now` is a parameter: the page passes the wall clock. */
 export function getDashboard(now: number, opts: { attentionOnly?: boolean } = {}): DashboardRow[] {
-  const views = appViews();
+  const views = appViews(now);
   const inputs: DashboardProductInput[] = db()
     .select()
     .from(products)
@@ -78,16 +105,17 @@ export function getDashboard(now: number, opts: { attentionOnly?: boolean } = {}
           name: view.app.name,
           snapshot: view.snapshot,
           accountHealth: view.accountHealth,
+          stats: view.stats,
         })),
     }));
   return buildDashboard(inputs, now, opts);
 }
 
 /** One product with both store panes, or null. */
-export function getProductView(productId: string): ProductView | null {
+export function getProductView(productId: string, now: number = Date.now()): ProductView | null {
   const product = db().select().from(products).where(eq(products.id, productId)).get();
   if (!product) return null;
-  const views = appViews(productId).map((v) => v.view);
+  const views = appViews(now, productId).map((v) => v.view);
   const of = (store: Store) => views.find((v) => v.app.store === store) ?? null;
   return { id: product.id, name: product.name, apple: of('apple'), google: of('google') };
 }

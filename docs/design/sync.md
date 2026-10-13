@@ -208,3 +208,22 @@ No failure of one app blocks other apps or accounts. Errors never erase data. St
   it drains the HTTP server and owns the exit (143/130). `shutdown()` waits for running store actions so it does
   not close the DB under a mutation that Next is still draining; while stopping, `runStoreAction` schedules no
   +20 s refresh.
+
+## 9. Daily usage stats job (v1.1, 2026-10-13; [stats.md](stats.md) §5)
+- `startScheduler` also starts the stats job when `SYNC_ENABLED` and `STATS_ENABLED`: croner `STATS_CRON`
+  (default `30 4 * * *`, UTC, protect, unref) → `runStatsCycle({ trigger: 'schedule' })`, plus a catch-up 120 s
+  after boot that runs only apps whose `attemptedAt` is null or older than 24 h. `runStatsCycle` skips while a
+  stats cycle runs, after shutdown began and when `STATS_ENABLED=false`; status lives on `runtime().stats`.
+- `runStats`: accounts with linked apps, at most 2 in parallel, apps of one account in sequence (oldest attempt
+  first), the stop signal checked before each app. Apple: `deferredUntil` or a rate budget below a 25 % reserve
+  (observed < 60 min ago) skips the account for this run; a 429 sets `deferredUntil = now + 15 min`; `auth` writes
+  the same error to the account's remaining apps without calls. Deferred apps are not written; one catch-up timer
+  at the retry time re-runs every app not attempted since the deferring run's own cutoff (a scheduled run's start;
+  the cutoff a catch-up selected with), so a catch-up that defers again never widens into a full fleet run.
+- `refreshStats(app, trigger)` (`sync/stats-app.ts`) never throws for store errors and joins a run in flight
+  for the same app. Calls per app per day: Apple ≈ 4–6 (+2–3 weekly to re-resolve report ids), Google ≤ 6.
+- Manual "Refresh stats" (`services/stats.ts refreshStatsManual`): admin and member, 1 h throttle per app
+  (`manualAt` set before the run, restored when the store defers the run, since nothing was read); saving a bucket
+  id or a new secret clears the throttle of the account's apps.
+- `shutdown()` waits for the stats cycle and its in-flight runs; `stopScheduler()` stops the job and timers.
+  Housekeeping also prunes `app_stats_daily` rows older than 400 days.

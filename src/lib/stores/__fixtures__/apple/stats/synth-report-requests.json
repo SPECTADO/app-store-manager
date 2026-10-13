@@ -1,0 +1,31 @@
+{
+  "data": [
+    {
+      "type": "analyticsReportRequests",
+      "id": "7d2f1b80-5c3e-4a8e-9a51-3c0d1e2f4a6b",
+      "attributes": {
+        "accessType": "ONGOING",
+        "stoppedDueToInactivity": false
+      },
+      "relationships": {
+        "reports": {
+          "links": {
+            "related": "https://api.appstoreconnect.apple.com/v1/analyticsReportRequests/7d2f1b80-5c3e-4a8e-9a51-3c0d1e2f4a6b/reports"
+          }
+        }
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/analyticsReportRequests/7d2f1b80-5c3e-4a8e-9a51-3c0d1e2f4a6b"
+      }
+    }
+  ],
+  "links": {
+    "self": "https://api.appstoreconnect.apple.com/v1/apps/1500000001/analyticsReportRequests?filter%5BaccessType%5D=ONGOING"
+  },
+  "meta": {
+    "paging": {
+      "total": 1,
+      "limit": 50
+    }
+  }
+}

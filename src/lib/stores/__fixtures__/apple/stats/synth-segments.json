@@ -1,0 +1,25 @@
+{
+  "data": [
+    {
+      "type": "analyticsReportSegments",
+      "id": "seg-1011-0",
+      "attributes": {
+        "checksum": "0123456789abcdef0123456789abcdef",
+        "sizeInBytes": 1234,
+        "url": "https://example-analytics-segments.s3.amazonaws.com/r12/inst-1011/0.csv.gz?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=300&X-Amz-Signature=synthesized"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/analyticsReportSegments/seg-1011-0"
+      }
+    }
+  ],
+  "links": {
+    "self": "https://api.appstoreconnect.apple.com/v1/analyticsReportInstances/inst-1011/segments"
+  },
+  "meta": {
+    "paging": {
+      "total": 1,
+      "limit": 50
+    }
+  }
+}
