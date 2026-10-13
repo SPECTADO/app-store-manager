@@ -151,3 +151,9 @@ pnpm lint            # eslint (next lint is removed in 16)
 - Component tests render with `react-dom/server` in `.test.ts` files (node environment); `<dialog>` focus and
   keyboard behaviour is not covered by tests.
 - `next build` type-checks test files (tsconfig includes `**/*.ts`), so they must compile for the Docker build.
+
+## 8. Live runs
+- 2026-10-13 Apple read-only suite: 7 passed, 2 skipped (mutations), real team key, test app Tiny Slots
+  (6752514794). Full read path also exercised through the services for all 14 apps of the team; see
+  ARCHITECTURE.md §12. No mutation has been run against a real store yet; `LIVE_MUTATIONS=1` needs a dedicated
+  `manualGroupId` (and `testerEmail`) in `.local-credentials/apple.json`.

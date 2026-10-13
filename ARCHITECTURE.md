@@ -1,6 +1,6 @@
 # Store Manager: Architecture
 
-Status: built 2026-10-13 (v1, verified in mock mode; live store validation pending). Design of 2026-10-12. Inputs: `BRIEF.md`, ADR-0001…0010 (`docs/adr/`),
+Status: built 2026-10-13 (v1, verified in mock mode; Apple read path validated live 2026-10-13, see §12; Google and all mutations pending). Design of 2026-10-12. Inputs: `BRIEF.md`, ADR-0001…0010 (`docs/adr/`),
 `docs/research/*`. Synthesized from two design candidates: the domain-first candidate as the base, with the
 runtime seam, the post-action re-sync, the strict Play review policy, the partial-acceptance flow and the security
 headers taken from the workflow-first candidate.
@@ -212,3 +212,16 @@ Notable differences from the design, each detailed in the "As built" section of 
   an extra `setApplePhasedArmedAction` exists ([screens](docs/design/screens.md) §4).
 - Still UNCONFIRMED (closed only by the live contract run): everything listed in §10.
 
+
+## 12. Live validation log
+- **2026-10-13, Apple, read-only, real team key (App Manager role, 14 apps).** `pnpm test:live` passed 7 of 7
+  read-only contract cases (testConnection, listApps, readAppState, getReleaseContext, listGroupTesters, bad
+  credentials → auth/permission, unknown app → not_found); the two mutation cases stayed skipped. A throwaway probe
+  then drove the real services (`createAppleAccount` → `linkAppleApp` for all 14 apps → `refreshApp` →
+  `getDashboard`, `getProductView`, `getAppleWizard`, `betaReviewInfo`): every app synced with `status=ok` in
+  0.3–1.9 s, buckets matched the raw API (live versions, external and internal TestFlight groups incl.
+  "all builds" groups, `REJECTED` versions mapped to the `unresolved` wizard stage, draft versions, apps with no
+  builds or no versions), and the rate-limit header parsed (`user-hour-lim:3600`). Closed: JWT auth, every combined
+  `include`/`fields` read query, pagination fields, the error envelope mapping. Still UNCONFIRMED: every Apple
+  mutation (group add/remove, tester add/remove, beta review submit, version create/submit/release, phased states)
+  and everything Google.
