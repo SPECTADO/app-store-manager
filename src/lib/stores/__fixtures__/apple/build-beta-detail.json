@@ -1,0 +1,11 @@
+{
+  "data": [
+    {
+      "type": "builds", "id": "b-415",
+      "attributes": { "version": "415", "uploadedDate": "2026-10-01T10:00:00-07:00", "expired": false, "processingState": "VALID", "buildAudienceType": "APP_STORE_ELIGIBLE", "usesNonExemptEncryption": null },
+      "relationships": { "buildBetaDetail": { "data": { "type": "buildBetaDetails", "id": "bbd-415" } } }
+    }
+  ],
+  "included": [ { "type": "buildBetaDetails", "id": "bbd-415", "attributes": { "autoNotifyEnabled": true, "internalBuildState": "MISSING_EXPORT_COMPLIANCE", "externalBuildState": "MISSING_EXPORT_COMPLIANCE" } } ],
+  "links": { "self": "https://api.appstoreconnect.apple.com/v1/builds?filter%5Bid%5D=b-415&include=buildBetaDetail" }
+}

@@ -1,0 +1,11 @@
+{
+  "data": [
+    {
+      "type": "builds", "id": "b-420",
+      "attributes": { "version": "420", "uploadedDate": "2026-10-09T10:00:00-07:00", "expired": false, "processingState": "VALID", "buildAudienceType": "APP_STORE_ELIGIBLE", "usesNonExemptEncryption": false },
+      "relationships": { "buildBetaDetail": { "data": { "type": "buildBetaDetails", "id": "bbd-420" } } }
+    }
+  ],
+  "included": [ { "type": "buildBetaDetails", "id": "bbd-420", "attributes": { "autoNotifyEnabled": true, "internalBuildState": "IN_BETA_TESTING", "externalBuildState": "READY_FOR_BETA_SUBMISSION" } } ],
+  "links": { "self": "https://api.appstoreconnect.apple.com/v1/builds" }
+}

@@ -1,0 +1,1 @@
+{ "errors": [ { "id": "6f0a1c2e-0000-4000-8000-000000000007", "status": "409", "code": "ENTITY_ERROR.ATTRIBUTE.INVALID", "title": "An attribute value is invalid.", "detail": "The attribute 'whatsNew' can not be edited at this time.", "source": { "pointer": "/data/attributes/whatsNew" } } ] }

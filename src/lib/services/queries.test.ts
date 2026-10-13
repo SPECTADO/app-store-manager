@@ -1,0 +1,129 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { products, storeAccounts, storeApps } from '@/db/schema';
+import { accountSecretAad, encryptSecret } from '@/lib/crypto/secretbox';
+import type { AppDb } from '@/lib/db';
+import { BUCKETS } from '@/lib/domain/types';
+import type { Bucket, Store } from '@/lib/domain/types';
+import { mockCredentials } from '@/lib/stores/mock/credentials';
+import { FIXTURE_IDS } from '@/lib/stores/mock/fixture';
+import { createMockWorld } from '@/lib/stores/mock/world';
+import { refreshApp } from '@/lib/sync/sync-app';
+import { createTestDb } from '@/test/db';
+import { createFakeClock } from '@/test/fake-clock';
+import { getDashboard, getProductView, hasAnyProduct } from './queries';
+
+let database: AppDb;
+
+function account(store: Store) {
+  const creds = mockCredentials();
+  const id = crypto.randomUUID();
+  return database
+    .insert(storeAccounts)
+    .values({
+      id,
+      store,
+      label: `${store} account`,
+      keyIdentity: store === 'apple' ? creds.apple.keyId : creds.google.clientEmail,
+      issuerId: store === 'apple' ? creds.apple.issuerId : null,
+      secretEnc: encryptSecret(
+        store === 'apple' ? JSON.stringify({ p8: creds.apple.p8 }) : creds.google.serviceAccountJson,
+        accountSecretAad(id),
+      ),
+      secretUpdatedAt: new Date(),
+    })
+    .returning()
+    .get();
+}
+
+function link(productName: string, apple: string | null, google: string | null, accounts: { apple: string; google: string }) {
+  const product = database.insert(products).values({ name: productName }).returning().get();
+  const make = (store: Store, ref: string, accountId: string) =>
+    database
+      .insert(storeApps)
+      .values({ productId: product.id, storeAccountId: accountId, store, storeRef: ref, name: `${productName} ${store}` })
+      .returning()
+      .get();
+  return {
+    product,
+    apple: apple ? make('apple', apple, accounts.apple) : null,
+    google: google ? make('google', google, accounts.google) : null,
+  };
+}
+
+beforeEach(() => {
+  database = createTestDb();
+  createMockWorld(undefined, { clock: createFakeClock().now });
+});
+
+describe('getDashboard with the seeded mock data', () => {
+  it('shows all six buckets, sync data and sorts by attention desc then name', async () => {
+    const accounts = { apple: account('apple').id, google: account('google').id };
+    const ids = FIXTURE_IDS;
+    const linked = [
+      link('Tickets', ids.apple.tickets, ids.google.tickets, accounts),
+      link('Scanner', ids.apple.scanner, ids.google.scanner, accounts),
+      link('Wallet', ids.apple.wallet, ids.google.wallet, accounts),
+      link('Promo', ids.apple.promo, null, accounts),
+      link('Kiosk', ids.apple.kiosk, ids.google.kiosk, accounts),
+    ];
+    for (const l of linked) for (const a of [l.apple, l.google]) if (a) await refreshApp(a.id, 'schedule');
+
+    const rows = getDashboard(Date.now());
+    expect(rows).toHaveLength(5);
+
+    const seen = new Set<Bucket>();
+    for (const row of rows) {
+      for (const cell of [row.apple, row.google]) {
+        if (!cell) continue;
+        if (cell.live.length) seen.add('live');
+        if (cell.publicTesting) seen.add('public_testing');
+        if (cell.privateTesting) seen.add('private_testing');
+        if (cell.pendingReview.length) seen.add('pending_review');
+        if (cell.needsAction.length) seen.add('needs_action');
+        if (cell.rejected.length) seen.add('rejected');
+      }
+    }
+    expect([...seen].sort()).toEqual([...BUCKETS].sort());
+
+    // attention desc, then name
+    const attention = rows.map((r) => r.attention);
+    expect(attention).toEqual([...attention].sort((a, b) => b - a));
+    expect(rows.some((r) => r.attention > 0)).toBe(true);
+    for (let i = 1; i < rows.length; i++) {
+      const prev = rows[i - 1];
+      const cur = rows[i];
+      if (prev && cur && prev.attention === cur.attention) expect(prev.name.localeCompare(cur.name)).toBeLessThanOrEqual(0);
+    }
+    // freshly synced → every linked cell is fresh
+    for (const row of rows) for (const cell of [row.apple, row.google]) if (cell) expect(cell.freshness.kind).toBe('fresh');
+    // a product without a Google app has no Google cell
+    expect(rows.find((r) => r.name === 'Promo')?.google).toBeNull();
+  });
+
+  it('filters to products with attention and reports "waiting" for an unsynced app', async () => {
+    const accounts = { apple: account('apple').id, google: account('google').id };
+    const quiet = link('Quiet', FIXTURE_IDS.apple.kiosk, null, accounts);
+    expect(getDashboard(Date.now())[0]?.apple?.freshness.kind).toBe('waiting');
+    expect(getDashboard(Date.now(), { attentionOnly: true })).toHaveLength(0);
+    const loud = link('Loud', FIXTURE_IDS.apple.wallet, FIXTURE_IDS.google.wallet, accounts);
+    for (const a of [loud.apple, loud.google]) if (a) await refreshApp(a.id, 'schedule');
+    const filtered = getDashboard(Date.now(), { attentionOnly: true });
+    expect(filtered.map((r) => r.name)).toEqual(['Loud']);
+    expect(quiet.product.name).toBe('Quiet');
+  });
+});
+
+describe('getProductView', () => {
+  it('returns both panes without any secret and null for an unknown product', async () => {
+    const accounts = { apple: account('apple').id, google: account('google').id };
+    const l = link('Tickets', FIXTURE_IDS.apple.tickets, FIXTURE_IDS.google.tickets, accounts);
+    if (l.apple) await refreshApp(l.apple.id, 'schedule');
+    const view = getProductView(l.product.id);
+    expect(view?.apple?.snapshot?.data?.entries.length).toBeGreaterThan(0);
+    expect(view?.google?.snapshot).toBeNull();
+    expect(JSON.stringify(view)).not.toContain('secretEnc');
+    expect(JSON.stringify(view)).not.toContain('"v1:');
+    expect(getProductView('nope')).toBeNull();
+    expect(hasAnyProduct()).toBe(true);
+  });
+});

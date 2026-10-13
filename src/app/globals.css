@@ -1,0 +1,10 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+}
+
+/* Native <dialog>: keep the page from scrolling behind a modal. */
+body:has(dialog[open]) {
+  overflow: hidden;
+}

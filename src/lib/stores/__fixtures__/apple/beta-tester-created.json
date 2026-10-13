@@ -1,0 +1,4 @@
+{
+  "data": { "type": "betaTesters", "id": "bt-new", "attributes": { "firstName": "Erin", "lastName": "New", "email": "erin@example.com", "inviteType": "EMAIL", "state": "NOT_INVITED" } },
+  "links": { "self": "https://api.appstoreconnect.apple.com/v1/betaTesters/bt-new" }
+}

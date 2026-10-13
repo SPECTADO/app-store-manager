@@ -1,0 +1,1 @@
+{ "errors": [ { "id": "6f0a1c2e-0000-4000-8000-000000000011", "status": "422", "code": "ENTITY_UNPROCESSABLE.BETA_CONTRACT_MISSING", "title": "Beta contract is missing for the app.", "detail": "Beta Contract is missing." } ] }

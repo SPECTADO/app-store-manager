@@ -1,0 +1,7 @@
+{
+  "error": {
+    "errors": [{ "domain": "androidpublisher", "reason": "editNotFound", "message": "Edit not found for this application." }],
+    "code": 404,
+    "message": "Edit not found for this application."
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "data": [
+    {
+      "type": "reviewSubmissions", "id": "rs-1",
+      "attributes": { "platform": "IOS", "submittedDate": null, "state": "READY_FOR_REVIEW" },
+      "relationships": {
+        "items": { "data": [ { "type": "reviewSubmissionItems", "id": "rsi-1" } ] },
+        "appStoreVersionForReview": { "data": { "type": "appStoreVersions", "id": "asv-331" } }
+      }
+    }
+  ],
+  "included": [
+    { "type": "reviewSubmissionItems", "id": "rsi-1", "attributes": { "state": "READY_FOR_REVIEW" } },
+    { "type": "appStoreVersions", "id": "asv-331", "attributes": { "versionString": "3.3.1", "appVersionState": "READY_FOR_REVIEW" } }
+  ],
+  "links": { "self": "https://api.appstoreconnect.apple.com/v1/apps/1000000001/reviewSubmissions" }
+}

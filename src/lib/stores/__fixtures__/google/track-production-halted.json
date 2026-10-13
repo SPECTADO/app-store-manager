@@ -1,0 +1,7 @@
+{
+  "track": "production",
+  "releases": [
+    { "name": "2 (2.0)", "versionCodes": ["2"], "status": "halted", "userFraction": 0.3 },
+    { "name": "1 (1.0)", "versionCodes": ["1"], "status": "completed" }
+  ]
+}

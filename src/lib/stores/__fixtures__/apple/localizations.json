@@ -1,0 +1,8 @@
+{
+  "data": [
+    { "type": "appStoreVersionLocalizations", "id": "loc-en", "attributes": { "locale": "en-US", "description": "Tickets.", "keywords": "tickets", "whatsNew": "Bug fixes", "promotionalText": null, "marketingUrl": null, "supportUrl": "https://acme.example/support" } },
+    { "type": "appStoreVersionLocalizations", "id": "loc-cs", "attributes": { "locale": "cs", "description": "Vstupenky.", "whatsNew": null } },
+    { "type": "appStoreVersionLocalizations", "id": "loc-de", "attributes": { "locale": "de-DE", "description": "Tickets.", "whatsNew": "Alt" } }
+  ],
+  "links": { "self": "https://api.appstoreconnect.apple.com/v1/appStoreVersions/asv-331/appStoreVersionLocalizations?limit=200" }
+}

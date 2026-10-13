@@ -1,0 +1,13 @@
+{
+  "data": [
+    {
+      "type": "appStoreVersions", "id": "asv-k-100",
+      "attributes": { "platform": "IOS", "versionString": "1.0.0", "appVersionState": "PREPARE_FOR_SUBMISSION", "appStoreState": "PREPARE_FOR_SUBMISSION", "releaseType": "MANUAL", "earliestReleaseDate": null, "createdDate": "2026-10-01T08:00:00Z" },
+      "relationships": { "build": { "data": null }, "appStoreVersionPhasedRelease": { "data": null } }
+    }
+  ],
+  "links": {
+    "self": "https://api.appstoreconnect.apple.com/v1/apps/1000000005/appStoreVersions",
+    "next": "https://api.appstoreconnect.apple.com/v1/apps/1000000005/appStoreVersions?cursor=MQ&limit=20"
+  }
+}

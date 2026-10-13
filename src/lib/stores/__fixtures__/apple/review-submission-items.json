@@ -1,0 +1,8 @@
+{
+  "data": [
+    { "type": "reviewSubmissionItems", "id": "rsi-w-1", "attributes": { "state": "REJECTED" } },
+    { "type": "reviewSubmissionItems", "id": "rsi-w-2", "attributes": { "state": "ACCEPTED" } },
+    { "type": "reviewSubmissionItems", "id": "rsi-w-3", "attributes": { "state": "REJECTED" } }
+  ],
+  "links": { "self": "https://api.appstoreconnect.apple.com/v1/reviewSubmissions/rs-w/items" }
+}

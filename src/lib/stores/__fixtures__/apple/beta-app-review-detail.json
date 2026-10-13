@@ -1,0 +1,4 @@
+{
+  "data": { "type": "betaAppReviewDetails", "id": "1000000001", "attributes": { "contactFirstName": "Olga", "contactLastName": "Owner", "contactPhone": "+420 123 456 789", "contactEmail": "owner@acme.example", "demoAccountName": null, "demoAccountPassword": null, "demoAccountRequired": false, "notes": null } },
+  "links": { "self": "https://api.appstoreconnect.apple.com/v1/apps/1000000001/betaAppReviewDetail" }
+}

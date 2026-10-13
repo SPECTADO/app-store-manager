@@ -1,0 +1,1 @@
+{ "errors": [ { "id": "6f0a1c2e-0000-4000-8000-000000000004", "status": "404", "code": "PATH_ERROR", "title": "The URL path is not valid", "detail": "The resource 'v1/appz' does not exist" } ] }

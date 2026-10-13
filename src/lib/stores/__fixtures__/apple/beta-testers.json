@@ -1,0 +1,7 @@
+{
+  "data": [
+    { "type": "betaTesters", "id": "bt-1", "attributes": { "firstName": "Dave", "lastName": "Tester", "email": "dave@acme.example", "inviteType": "EMAIL", "state": "ACCEPTED", "appDevices": [] } },
+    { "type": "betaTesters", "id": "bt-2", "attributes": { "firstName": null, "lastName": null, "email": null, "inviteType": "PUBLIC_LINK", "state": "INSTALLED" } }
+  ],
+  "links": { "self": "https://api.appstoreconnect.apple.com/v1/betaGroups/bg-public/betaTesters?limit=200" }
+}

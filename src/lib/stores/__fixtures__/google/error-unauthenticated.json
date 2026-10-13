@@ -1,0 +1,15 @@
+{
+  "error": {
+    "code": 401,
+    "message": "Request is missing required authentication credential. Expected OAuth 2 access token, login cookie or other valid authentication credential.",
+    "status": "UNAUTHENTICATED",
+    "details": [
+      {
+        "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+        "reason": "CREDENTIALS_MISSING",
+        "domain": "googleapis.com",
+        "metadata": { "method": "google.play.publishingapi.v3.EditsService.Insert", "service": "androidpublisher.googleapis.com" }
+      }
+    ]
+  }
+}

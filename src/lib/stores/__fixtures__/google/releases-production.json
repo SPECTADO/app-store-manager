@@ -1,0 +1,16 @@
+{
+  "releases": [
+    {
+      "releaseName": "3.2.0",
+      "track": "production",
+      "activeArtifacts": [{ "versionCode": 320 }],
+      "releaseLifecycleState": "RELEASE_LIFECYCLE_STATE_PUBLISHED"
+    },
+    {
+      "releaseName": "3.3.0",
+      "track": "production",
+      "activeArtifacts": [{ "versionCode": 330 }],
+      "releaseLifecycleState": "RELEASE_LIFECYCLE_STATE_PUBLISHED"
+    }
+  ]
+}

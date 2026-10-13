@@ -1,0 +1,29 @@
+{
+  "kind": "androidpublisher#tracksListResponse",
+  "tracks": [
+    {
+      "track": "production",
+      "releases": [
+        {
+          "name": "3.2.0",
+          "versionCodes": ["320"],
+          "status": "completed",
+          "releaseNotes": [{ "language": "en-US", "text": "Faster checkout" }]
+        },
+        {
+          "name": "3.3.0",
+          "versionCodes": ["330"],
+          "status": "inProgress",
+          "userFraction": 0.2,
+          "releaseNotes": [{ "language": "en-US", "text": "Seat maps" }],
+          "countryTargeting": { "countries": ["CZ"], "includeRestOfWorld": true }
+        }
+      ]
+    },
+    { "track": "beta", "releases": [{ "name": "3.3.1", "versionCodes": ["331"], "status": "completed" }] },
+    { "track": "qa", "releases": [{ "name": "3.4.0", "versionCodes": ["335"], "status": "completed" }] },
+    { "track": "alpha", "releases": [{ "name": "3.3.9", "versionCodes": ["334"], "status": "completed" }] },
+    { "track": "partners", "releases": [] },
+    { "track": "wear:production", "releases": [{ "versionCodes": ["2000320"], "status": "completed" }] }
+  ]
+}

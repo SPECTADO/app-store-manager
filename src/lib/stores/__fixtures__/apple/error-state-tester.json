@@ -1,0 +1,1 @@
+{ "errors": [ { "id": "6f0a1c2e-0000-4000-8000-000000000010", "status": "409", "code": "STATE_ERROR", "title": "The request cannot be fulfilled because of the state of another resource.", "detail": "Tester(s) cannot be assigned" } ] }

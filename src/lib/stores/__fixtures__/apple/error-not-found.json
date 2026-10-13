@@ -1,0 +1,1 @@
+{ "errors": [ { "id": "6f0a1c2e-0000-4000-8000-000000000003", "status": "404", "code": "NOT_FOUND", "title": "The specified resource does not exist", "detail": "There is no resource of type 'apps' with id '0000000000'" } ] }

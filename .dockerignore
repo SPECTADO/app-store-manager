@@ -1,0 +1,32 @@
+# Keep the build context small and keep secrets out of image layers (security.md §11).
+.git
+.gitignore
+node_modules
+.next
+out
+dist
+coverage
+*.log
+.DS_Store
+*.tsbuildinfo
+
+# secrets and local state: never part of an image
+.env
+.env.*
+!.env.example
+.local-credentials
+data
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# not needed to build or run
+docs
+*.md
+Dockerfile
+docker-compose.yml
+.dockerignore
+.claude
+.vscode
+.idea

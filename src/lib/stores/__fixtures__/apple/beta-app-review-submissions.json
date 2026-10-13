@@ -1,0 +1,4 @@
+{
+  "data": [ { "type": "betaAppReviewSubmissions", "id": "bars-415", "attributes": { "betaReviewState": "WAITING_FOR_REVIEW", "submittedDate": "2026-10-11T09:00:00Z" } } ],
+  "links": { "self": "https://api.appstoreconnect.apple.com/v1/betaAppReviewSubmissions?filter%5Bbuild%5D=b-415" }
+}

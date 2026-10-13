@@ -1,0 +1,7 @@
+{
+  "data": [
+    { "type": "apps", "id": "1000000003", "attributes": { "name": "Acme Wallet", "bundleId": "com.acme.wallet", "sku": "ACME-WALLET", "primaryLocale": "cs" } }
+  ],
+  "links": { "self": "https://api.appstoreconnect.apple.com/v1/apps?cursor=Mg.AAA&limit=200" },
+  "meta": { "paging": { "total": 3, "limit": 200 } }
+}

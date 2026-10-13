@@ -1,0 +1,26 @@
+{
+  "data": [
+    {
+      "type": "appStoreVersions", "id": "asv-314",
+      "attributes": { "platform": "IOS", "versionString": "3.1.4", "appVersionState": null, "appStoreState": "READY_FOR_SALE", "releaseType": "MANUAL", "earliestReleaseDate": null, "createdDate": "2026-07-01T08:00:00-07:00" },
+      "relationships": { "build": { "data": null }, "appStoreVersionPhasedRelease": { "data": null } }
+    },
+    {
+      "type": "appStoreVersions", "id": "asv-331",
+      "attributes": { "platform": "IOS", "versionString": "3.3.1", "appVersionState": "PREPARE_FOR_SUBMISSION", "appStoreState": "PREPARE_FOR_SUBMISSION", "releaseType": "MANUAL", "earliestReleaseDate": null, "createdDate": "2026-10-10T08:00:00-07:00" },
+      "relationships": { "build": { "data": { "type": "builds", "id": "b-420" } }, "appStoreVersionPhasedRelease": { "data": null } }
+    },
+    {
+      "type": "appStoreVersions", "id": "asv-320",
+      "attributes": { "platform": "IOS", "versionString": "3.2.0", "appVersionState": "READY_FOR_DISTRIBUTION", "appStoreState": "READY_FOR_SALE", "releaseType": "AFTER_APPROVAL", "earliestReleaseDate": null, "createdDate": "2026-09-20T08:00:00-07:00" },
+      "relationships": { "build": { "data": { "type": "builds", "id": "b-400" } }, "appStoreVersionPhasedRelease": { "data": { "type": "appStoreVersionPhasedReleases", "id": "pr-320" } } }
+    }
+  ],
+  "included": [
+    { "type": "builds", "id": "b-420", "attributes": { "version": "420", "uploadedDate": "2026-10-09T10:00:00-07:00", "processingState": "VALID", "expired": false } },
+    { "type": "builds", "id": "b-400", "attributes": { "version": "400", "uploadedDate": "2026-09-18T10:00:00-07:00", "processingState": "VALID", "expired": false } },
+    { "type": "appStoreVersionPhasedReleases", "id": "pr-320", "attributes": { "phasedReleaseState": "ACTIVE", "startDate": "2026-10-09T00:00:00Z", "totalPauseDuration": 0, "currentDayNumber": 3 } }
+  ],
+  "links": { "self": "https://api.appstoreconnect.apple.com/v1/apps/1000000001/appStoreVersions" },
+  "meta": { "paging": { "total": 3, "limit": 20 } }
+}

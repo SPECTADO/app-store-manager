@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": 400,
+    "message": "Version code 999999 has not been uploaded.",
+    "status": "INVALID_ARGUMENT",
+    "errors": [{ "message": "Version code 999999 has not been uploaded.", "domain": "global", "reason": "badRequest" }]
+  }
+}

@@ -1,0 +1,24 @@
+# Usage: cp .env.example .env, fill in STORE_MANAGER_MASTER_KEY, STORE_MODE and BASE_URL, then `docker compose up -d`.
+# Exactly one replica: the scheduler and the Google edit lock live in this process (ADR-0002).
+services:
+  store-manager:
+    build:
+      context: .
+      args:
+        # baked into the server-action allowed origins (next.config.ts); set it to the public URL
+        BASE_URL: ${BASE_URL:-}
+    image: store-manager:latest
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 20s # the app waits up to 10 s for in-flight syncs on SIGTERM
+    ports:
+      - "3000:3000"
+    env_file: .env
+    environment:
+      DATABASE_PATH: /data/store-manager.db
+    volumes:
+      - store-manager-data:/data
+    # HEALTHCHECK comes from the image (scripts/healthcheck.mjs -> /api/health)
+
+volumes:
+  store-manager-data:

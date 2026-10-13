@@ -1,0 +1,7 @@
+{
+  "kind": "androidpublisher#listingsListResponse",
+  "listings": [
+    { "language": "en-US", "title": "Acme Tickets", "shortDescription": "Tickets", "fullDescription": "Buy tickets" },
+    { "language": "cs-CZ", "title": "Acme Vstupenky", "shortDescription": "Vstupenky", "fullDescription": "Kupte vstupenky" }
+  ]
+}

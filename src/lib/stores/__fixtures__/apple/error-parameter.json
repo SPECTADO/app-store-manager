@@ -1,0 +1,1 @@
+{ "errors": [ { "id": "6f0a1c2e-0000-4000-8000-000000000006", "status": "400", "code": "PARAMETER_ERROR.INVALID", "title": "A parameter has an invalid value", "detail": "'XYZ' is not a valid value for the parameter 'filter[state]'", "source": { "parameter": "filter[state]" } } ] }

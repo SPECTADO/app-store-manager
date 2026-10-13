@@ -1,0 +1,99 @@
+import type { StoreErrorJson } from '@/lib/stores/errors';
+
+/** Normalized Google Play types (store-adapter.md §2). */
+
+export type PlayTrackKind = 'production' | 'open' | 'internal' | 'closed' | 'form_factor';
+export type PlayStatus = 'draft' | 'inProgress' | 'halted' | 'completed' | 'statusUnspecified';
+
+export interface PlayReleaseNote {
+  language: string;
+  text: string;
+}
+
+export interface PlayTrackRelease {
+  name: string | null;
+  versionCodes: string[];
+  status: PlayStatus;
+  userFraction: number | null;
+  releaseNotes: PlayReleaseNote[];
+  countryTargeting?: unknown;
+  inAppUpdatePriority?: number;
+}
+
+export interface PlayTrack {
+  track: string;
+  kind: PlayTrackKind;
+  releases: PlayTrackRelease[];
+}
+
+export type PlayLifecycle =
+  | 'DRAFT'
+  | 'NOT_SENT_FOR_REVIEW'
+  | 'IN_REVIEW'
+  | 'APPROVED_NOT_PUBLISHED'
+  | 'NOT_APPROVED'
+  | 'PUBLISHED'
+  | 'UNSPECIFIED';
+
+export interface PlayReleaseSummary {
+  releaseName: string | null;
+  track: string;
+  versionCodes: string[];
+  lifecycle: PlayLifecycle;
+}
+
+/** Per track: the `releases.list` summaries, or the error of that call (snapshot stays ok, reviewStateKnown=false). */
+export type PlaySummaries = Record<string, PlayReleaseSummary[] | { error: StoreErrorJson }>;
+
+export interface GoogleAppState {
+  packageName: string;
+  tracks: PlayTrack[];
+  summaries: PlaySummaries;
+}
+
+export interface PlayBundle {
+  versionCode: string;
+  sha256: string;
+}
+
+export interface PlayReleaseContext {
+  tracks: PlayTrack[];
+  bundles: PlayBundle[];
+  languages: string[];
+  defaultLanguage: string | null;
+  productionSummaries: PlayReleaseSummary[];
+}
+
+export interface PromoteInput {
+  track: string;
+  versionCode: string;
+  status: 'completed' | 'inProgress' | 'draft';
+  userFraction?: number;
+  releaseName?: string;
+  notes?: string;
+  /** releaseKey()s the user confirmed; the plan must match or the call is refused (state_conflict) */
+  expectSuperseded: string[];
+}
+
+export type RolloutOp = 'set_fraction' | 'halt' | 'resume' | 'complete';
+
+export interface RolloutInput {
+  track: 'production';
+  versionCodes: string[];
+  op: RolloutOp;
+  userFraction?: number;
+}
+
+export interface PlayCommitResult {
+  editId: string;
+  sent: PlayTrackRelease[];
+  superseded: PlayTrackRelease[];
+  retired: PlayTrackRelease[];
+}
+
+/** Plaintext Google credentials. Exists only inside the registry / adapter closure (ADR-0003). */
+export interface GoogleCredentials {
+  clientEmail: string;
+  /** the service-account JSON verbatim (also the encrypted payload) */
+  serviceAccountJson: string;
+}

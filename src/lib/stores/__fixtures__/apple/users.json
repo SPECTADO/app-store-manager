@@ -1,0 +1,7 @@
+{
+  "data": [
+    { "type": "users", "id": "u-1", "attributes": { "username": "owner@acme.example", "firstName": "Olga", "lastName": "Owner", "roles": ["ADMIN"], "allAppsVisible": true, "provisioningAllowed": true } },
+    { "type": "users", "id": "u-2", "attributes": { "username": "Dave@Acme.example", "firstName": "Dave", "lastName": "Tester", "roles": ["DEVELOPER"], "allAppsVisible": true, "provisioningAllowed": false } }
+  ],
+  "links": { "self": "https://api.appstoreconnect.apple.com/v1/users?limit=200" }
+}

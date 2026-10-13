@@ -1,0 +1,11 @@
+{
+  "data": [
+    { "type": "apps", "id": "1000000001", "attributes": { "name": "Acme Tickets", "bundleId": "com.acme.tickets", "sku": "ACME-TICKETS", "primaryLocale": "en-US" } },
+    { "type": "apps", "id": "1000000002", "attributes": { "name": "Acme Scanner", "bundleId": "com.acme.scanner", "sku": "ACME-SCANNER", "primaryLocale": "en-US" } }
+  ],
+  "links": {
+    "self": "https://api.appstoreconnect.apple.com/v1/apps?limit=200&fields%5Bapps%5D=name,bundleId,sku,primaryLocale",
+    "next": "https://api.appstoreconnect.apple.com/v1/apps?cursor=Mg.AAA&limit=200&fields%5Bapps%5D=name,bundleId,sku,primaryLocale"
+  },
+  "meta": { "paging": { "total": 3, "limit": 200, "nextCursor": "Mg.AAA" } }
+}

@@ -1,0 +1,10 @@
+{
+  "releases": [
+    {
+      "releaseName": "2.0.0",
+      "track": "beta",
+      "activeArtifacts": [{ "versionCode": 200 }],
+      "releaseLifecycleState": "RELEASE_LIFECYCLE_STATE_NOT_APPROVED"
+    }
+  ]
+}

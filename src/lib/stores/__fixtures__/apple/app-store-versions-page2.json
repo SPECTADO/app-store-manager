@@ -1,0 +1,10 @@
+{
+  "data": [
+    {
+      "type": "appStoreVersions", "id": "asv-k-090",
+      "attributes": { "platform": "IOS", "versionString": "0.9.0", "appVersionState": "DEVELOPER_REJECTED", "appStoreState": "DEVELOPER_REJECTED", "releaseType": "MANUAL", "earliestReleaseDate": null, "createdDate": "2026-09-01T08:00:00Z" },
+      "relationships": { "build": { "data": null }, "appStoreVersionPhasedRelease": { "data": null } }
+    }
+  ],
+  "links": { "self": "https://api.appstoreconnect.apple.com/v1/apps/1000000005/appStoreVersions?cursor=MQ&limit=20" }
+}

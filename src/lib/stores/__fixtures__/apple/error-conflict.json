@@ -1,0 +1,1 @@
+{ "errors": [ { "id": "6f0a1c2e-0000-4000-8000-000000000012", "status": "409", "code": "CONFLICT", "title": "The provided resource data is not valid.", "detail": "You cannot change the state of a phased release in the current version state." } ] }

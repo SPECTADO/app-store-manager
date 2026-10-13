@@ -1,0 +1,214 @@
+# Store Manager: Architecture
+
+Status: built 2026-10-13 (v1, verified in mock mode; live store validation pending). Design of 2026-10-12. Inputs: `BRIEF.md`, ADR-0001…0010 (`docs/adr/`),
+`docs/research/*`. Synthesized from two design candidates: the domain-first candidate as the base, with the
+runtime seam, the post-action re-sync, the strict Play review policy, the partial-acceptance flow and the security
+headers taken from the workflow-first candidate.
+Detail docs: [domain-model](docs/design/domain-model.md) · [db-schema](docs/design/db-schema.md) ·
+[store-adapter](docs/design/store-adapter.md) · [sync](docs/design/sync.md) · [screens](docs/design/screens.md) ·
+[security](docs/design/security.md) · [testing](docs/design/testing.md) · [work-breakdown](docs/design/work-breakdown.md).
+
+## 1. Shape
+One Next.js 16.3 process (App Router, Turbopack, `proxy.ts`, async request APIs; pinned 16.3.8 per ADR-0007,
+the security patch over the 16.3.6 research baseline), React 19.3, TypeScript 5.9.3, Tailwind 4.3.3. It serves
+pages, server actions and a background sync, with one SQLite file (better-sqlite3 13, WAL, drizzle-orm 0.45.3) on a
+`/data` volume (ADR-0001, ADR-0002).
+The design starts from the stores:
+- Each store is one typed adapter interface with LIVE and MOCK implementations (ADR-0009).
+- A pure domain layer turns normalized store state into dashboard buckets, release stages and request plans.
+- Services compose guards, adapters, audit and refresh.
+- Screens are thin views over snapshots, plus one server action per allowed domain action.
+
+## 2. Domains
+| Domain | Owns | Code |
+|---|---|---|
+| Platform | env, runtime seam, DB handle, logger, boot | `src/lib/{env,runtime,log,boot}.ts`, `src/lib/db/*`, `src/instrumentation.ts` |
+| Identity | User, Session, Invite, roles admin/member, login throttle | `src/lib/auth/*`, `src/lib/crypto/tokens.ts`, `src/proxy.ts` |
+| Store connections | StoreAccount, encrypted secret, adapter construction | `src/lib/stores/registry.ts`, `src/lib/crypto/secretbox.ts` |
+| Store adapters | AppleStore / GoogleStore, LIVE + MOCK, errors, http, edit lock, Play track planner | `src/lib/stores/**` |
+| Catalog | Product, StoreApp (AppleApp / GoogleApp) | `src/lib/services/products.ts`, `src/lib/services/accounts.ts` |
+| Store state | Snapshot, classification, release stages, Apple draft planner | `src/lib/domain/**` (pure), `src/lib/sync/**` |
+| Operations | TestFlight, Play tracks, releases (all mutations) | `src/lib/services/*.ts` |
+| Audit | AuditEntry (pending → ok/error) | `src/lib/audit/*` |
+| UI | routes, primitives | `src/app/**`, `src/components/**` |
+
+## 3. Components
+```
+ Browser ──HTTPS──▶ reverse proxy (TLS, HSTS; forwards Host)
+                         │
+ ┌───────────────────────▼──────────────────── Node process (container, uid node) ───────────────────────┐
+ │ next.config headers(): CSP, frame/referrer/permissions policies                                        │
+ │ src/proxy.ts  cookie-presence gate (GET → /login, other methods → 401)                                 │
+ │      │                                                                                                 │
+ │ src/app pages (RSC) ──read──▶ services/*queries ──▶ db() ──▶ /data/store-manager.db (WAL)              │
+ │      │                                    ▲                       ▲                                    │
+ │ server actions ─▶ guards (role from users row) ─▶ services ─▶ runStoreAction:                          │
+ │                                   fresh read ─▶ allowedActions ─▶ withAudit(pending) ─▶ adapter        │
+ │                                   ─▶ audit ok/error ─▶ refreshApp(app,'action') (+20 s)               │
+ │                                   │                                                                    │
+ │                                   ├─▶ domain (classify, stages, planners)   ◀── pure, no I/O           │
+ │                                   └─▶ stores/registry ─decrypt─▶ AppleStore │ GoogleStore               │
+ │                                                                   LIVE │ MOCK (STORE_MODE)             │
+ │ instrumentation.ts ─▶ boot(): migrate ─▶ reclassify ─▶ audit sweep ─▶ bootstrap admin ─▶ croner        │
+ │                                 └─▶ runAll ─▶ refreshApp ─▶ snapshots upsert                           │
+ │                                                                                                        │
+ │ runtime() = globalThis.__sm : db · env · editLocks · inflight · scheduler · mockWorld · adapterCache · │
+ │                               rateLimits · timers · stop · actions (shared by instrumentation + routes)│
+ └───────────────────────────────────────────────┬───────────────────────────┬────────────────────────────┘
+          LIVE Apple: ES256 JWT (jose) ──────────┘                           └── LIVE Google: google-auth-library
+          api.appstoreconnect.apple.com                                           token + androidpublisher v3 REST
+```
+
+## 4. Layering rules
+These are enforced by review, plus grep guards in `tests/guards.test.ts`:
+- **Runtime seam (ADR-0011).** Next.js bundles `instrumentation.ts` (the scheduler) separately from route code
+  (server actions), so module-level variables are *not* shared between them. All process-wide mutable state
+  lives on one object, `runtime()` in `src/lib/runtime.ts` (`globalThis.__sm`). This covers the DB handle, the
+  per-account Google edit locks, the in-flight sync map, the scheduler status, the mock world, the adapter and
+  token cache, and the login counters. Nothing else in `src/lib` keeps mutable module state. Only this makes
+  the fixed rule "sync and actions never hold two edits for one package" true in production.
+- `src/lib/domain` imports only types. It has no DB, no fetch and no `Date.now()`; time is a parameter.
+- Adapters never touch the DB or the audit log. They throw `StoreError` only.
+- Only `stores/registry.ts` reads `secretEnc` and calls `decryptSecret`.
+- Pages read snapshots, not stores (ADR-0005). The exceptions are explicit on-demand reads, never cached:
+  tester lists, Play tester Google Groups, release-wizard context and the app list when linking (ADR-0015).
+- Every mutating store call goes through `runStoreAction`. That path is: fresh read, then the
+  `allowedActions` guard (a refusal is audited as kind `guard`), then the audit row is written as `pending`,
+  then the adapter call, then the audit row is finalized, then `refreshApp(…, 'action')` runs.
+- Every Google commit uses `changesInReviewBehavior=ERROR_IF_IN_REVIEW`; there is no in-app cancel of a
+  review (ADR-0013).
+
+## 5. Data flow: scheduled sync
+```
+croner tick (protect) → runAll()
+  → per account (≤4 parallel, jitter) → per app sequentially → refreshApp(app,'schedule')
+      → registry.<store>(account)                      # decrypt secret, cached token/JWT on runtime
+      → store.readAppState(ref)
+           Apple: A versions · B builds+beta · C betaGroups           (3 GETs, parallel)
+           Google: [account lock] insert edit · GET tracks · DELETE edit [unlock] · releases.list per track (T)
+      → classify<Store>(state, prev) → StoreSnapshot {entries, stage, normalized state}
+      → upsert snapshots (ok) + account.health      | on StoreError: snapshot status=error, data kept
+  auth error → rest of the account skipped · permission → only that app fails · Apple 429 → account deferred
+Dashboard/product pages → SELECT snapshots → domain/dashboard.ts aggregation → render
+```
+An action that finishes while a sync of the same app is in flight marks the app dirty; one more sync runs after
+the in-flight read, so the post-action snapshot never shows pre-mutation state. Details, budgets, failure
+table: [sync.md](docs/design/sync.md).
+
+## 6. Data flow: release actions
+Google production release (start or hotfix):
+```
+wizard: getReleaseContext(pkg) [edit, read-only, under lock] + planTrackUpdate dry-run in a C2 <dialog>
+        (lists releases that will be superseded, e.g. a halted 20 % rollout; user types the package name)
+submitPlayReleaseAction(form) → requireUser → zod (incl. typed token) → services/google-release.submit
+  → runStoreAction: fresh stage check → withAudit(pending 'google.release.submit')
+     → GoogleStore.promote(pkg, {track:'production', status, userFraction, notes, expectSuperseded})
+         LIVE: editLock(account) { POST edits · GET tracks/production · GET listings · plan (must match
+               expectSuperseded) · PUT tracks/production · POST :validate
+               · POST :commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW }
+               finally DELETE edit if not committed; edit_invalid → re-run once
+     → audit ok | error{kind, code, detail}
+     → refreshApp(app,'action') now (dirty re-run if needed) and +20 s
+  → CHANGES_ALREADY_IN_REVIEW → "Changes already in review: wait, or cancel the review in Play Console"
+```
+Apple release after approval:
+```
+wizard: getReleaseContext(appId) → pending stage = awaiting_release (PENDING_DEVELOPER_RELEASE)
+releaseAppleVersionAction (C2: type the version) → services/apple-release.release
+  → fresh context → allowedActions('releaseVersion') → withAudit(pending 'apple.release.release')
+  → AppleStore.releaseVersion(vid): POST /v1/appStoreVersionReleaseRequests   (irreversible, no retry)
+  → refreshApp → pending becomes releasing → live, with the phased rollout ACTIVE if it was armed
+```
+Apple rejection: the submission becomes UNRESOLVED_ISSUES. The wizard offers four actions: edit the version,
+"resolve & resubmit" (items `resolved:true`, then `submitted:true`), "remove item" (`removed:true`; this is also
+the path for a partially ACCEPTED submission) and cancel.
+
+## 7. Runtime and boot
+`register()` runs only in the nodejs runtime, never during `next build`, and only once (`globalThis` guard).
+It calls `boot()`:
+1. Parse env; fail fast on errors.
+2. Open the DB through `runtime()`.
+3. Back up the DB if migrations are pending.
+4. `runMigrations()`.
+5. `reclassifyAll()` (`src/lib/sync/reclassify-all.ts`): loads snapshot rows with an older schema version,
+   re-derives them with the pure `domain/reclassify.ts` and rewrites them in one transaction.
+6. `sweepInterrupted()`: audit rows still `pending` become `interrupted`.
+7. `bootstrapAdmin()`.
+8. Start the scheduler, unless `SYNC_ENABLED=false`. The first cycle runs 15 s later via `setTimeout`.
+
+Docker: `node:22-bookworm-slim`, `output: 'standalone'`, copies `drizzle/`, runs as `node`, `VOLUME /data`.
+`HEALTHCHECK` is a node script that calls `/api/health`, which checks the DB only, never the scheduler. One
+replica only. pnpm with exact pins and a 7-day release-age delay (ADR-0007).
+
+## 8. Configuration (env, validated in `src/lib/env.ts`)
+| Var | Required | Default | Purpose |
+|---|---|---|---|
+| `STORE_MANAGER_MASTER_KEY` | yes | — | 32-byte AES key, 64 hex chars (or base64) ([security](docs/design/security.md) §1) |
+| `STORE_MODE` | **yes in production** (boot fails if unset) | `mock` in dev/test | `mock` \| `live`; a forgotten var never shows fake data in production |
+| `DATABASE_PATH` | no | `./data/store-manager.db` (`/data/store-manager.db` in Docker) | SQLite file; backups go next to it |
+| `BASE_URL` | yes in production | `http://localhost:3000` | invite links, `__Host-` cookie + Secure when https, server-action allowed origin |
+| `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD` | first start | — | bootstrap admin (password ≥ 12 chars) |
+| `TRUST_PROXY` | no | `false` | take the client IP from `X-Forwarded-For` for login throttling; off = email-only throttling |
+| `SYNC_ENABLED` / `SYNC_INTERVAL_MINUTES` | no | `true` / `10` | scheduler |
+| `MOCK_REVIEW_SECONDS` | no | `20` | mock mode: delay of each simulated review step |
+| `LOG_LEVEL` | no | `info` | JSON-lines logger |
+No session secret is needed: sessions are opaque DB-backed tokens (ADR-0008 amends ADR-0002 and ADR-0004).
+
+## 9. Decisions
+Existing and accepted: 0001 stack, 0002 Docker, 0003 encrypted write-only secrets, 0004 local auth with two
+roles, 0005 background sync snapshots, 0006 products without binary upload, 0007 pinned dependencies (pnpm,
+release-age delay), 0008 opaque DB sessions, 0009 hand-written clients behind LIVE + MOCK adapters with one
+contract suite, 0010 no component library.
+
+Proposed by this design and written by WP8 as `docs/adr/0011…0017-*.md` with status **Proposed** (the owner
+confirms):
+| # | Decision | Why |
+|---|---|---|
+| 0011 | Runtime seam: all process-wide mutable state on `globalThis.__sm` via `runtime()` | instrumentation and route bundles do not share module state; the edit lock must be one lock |
+| 0012 | Snapshot = normalized state + derived entries in JSON. Builds, channels and releases are not tables. Boot reclassifies older schema rows | store changes need no SQL migrations; no blank dashboard after an upgrade |
+| 0013 | Play edit policy: per-store-account mutex, `ERROR_IF_IN_REVIEW` on every commit with no in-app cancel-and-resubmit, full read-back PUT via `planTrackUpdate`, explicit typed-confirmed supersede (pending live verification of replace/merge) | edit invalidation, silent review cancel, and hotfix after a halted rollout |
+| 0014 | Derived release stages + `allowedActions` gate both UI and services; wizard state lives in the stores. Apple has independent `pending` and `rollout` values, including an `unresolved` stage | resumable after partial failure; no drift |
+| 0015 | On-demand store reads for drill-downs (testers, Play groups, wizard context, app picker): a narrow exception to ADR-0005 | data needed rarely and must be fresh before mutating |
+| 0016 | Product management is admin-only; members operate channels and releases | strict reading of the BRIEF role split; confirm with owner |
+| 0017 | Audit row written `pending` before the store call, `progress` per step, boot sweep to `interrupted` | irreversible calls always leave a trace |
+
+## 10. Deviations and open points to confirm
+- BRIEF says `npm test`; the fixed package manager is pnpm, so the command is `pnpm test`.
+- Playwright from the research is dropped for v1 (vitest only). pino is dropped for a small hand-written logger
+  (no extra dependency).
+- Google: halt is offered only for `inProgress` releases. Halting a `completed` release is not in v1.
+  Superseding an inProgress or halted release keeps every `completed` release. What Play does with the dropped
+  release is UNCONFIRMED and is checked by the live probe before production writes.
+- Apple: groups with `hasAccessToAllBuilds` have add/remove disabled (behaviour UNCONFIRMED). Whether
+  `cancelReview` works on an UNRESOLVED_ISSUES submission is UNCONFIRMED. The semantics of `resolved:true` are
+  UNCONFIRMED.
+- Also UNCONFIRMED: Google track id `qa` vs `internal`, PUT replace/merge, bundles listing, the Apple phased
+  fallback state. Each is designed for both outcomes and closed by the live contract run
+  ([testing](docs/design/testing.md) §3). The Next 16.3 server-action allowed-origins key was closed by F0:
+  `experimental.serverActions.allowedOrigins` ([security](docs/design/security.md) §12).
+
+## 11. As built (2026-10-13)
+All work packages landed; `pnpm typecheck`, `pnpm lint`, `pnpm test` (unit, mock contract and the nine flow tests
+in `tests/flows/`) and `pnpm build` are green. The BRIEF "Done when" walk was run by hand against the built app in
+mock mode (`next start`, curl-driven server-action form posts): bootstrap admin login, Apple and Google accounts
+from throwaway mock credentials, a product with both apps linked, the dashboard populated, a TestFlight build
+added to a group, a Play build promoted to `beta`, an Apple release (draft → submit → approved → release with the
+typed version → live, phased) and a Play release (staged → approved → complete), all visible in the audit log;
+plus invite → accept → member denied from `/admin`, logout, and a foreign-Origin server action rejected.
+The same walk passed against the Docker image (`docker build --build-arg BASE_URL=…` + `docker run` with a
+`/data` volume: HEALTHCHECK healthy, data kept across a restart); `docker compose up` itself was not run.
+Notable differences from the design, each detailed in the "As built" section of the named doc:
+- `env()` is a lazily parsed, cached function (`env().X`), so `next build` needs no secrets; `BASE_URL` and
+  `STORE_MODE` are required when `NODE_ENV=production` ([security](docs/design/security.md) §12).
+- The server-action allowed origin is baked at build time from `BASE_URL` (Docker build argument).
+- Google LIVE `promote` reads `releases.list` inside the edit to supersede NOT_APPROVED releases
+  ([store-adapter](docs/design/store-adapter.md) §6); omitted notes are reused from the target track only.
+- Apple `readAppState` never retries a 429, so run-all can defer the account ([store-adapter](docs/design/store-adapter.md) §6).
+- `runStoreAction` refreshes after a failed mutation too; `health.lastError` is written for auth, permission and
+  rate_limited only ([sync](docs/design/sync.md) §8).
+- Snapshot entry keys get a `:<bucket>` suffix when one store object yields two entries
+  ([domain-model](docs/design/domain-model.md) §6).
+- The Play promote form is a GET form with a server-side dry-run; release C2 tokens are checked in the services;
+  an extra `setApplePhasedArmedAction` exists ([screens](docs/design/screens.md) §4).
+- Still UNCONFIRMED (closed only by the live contract run): everything listed in §10.
+

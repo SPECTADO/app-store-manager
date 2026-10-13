@@ -1,0 +1,19 @@
+node_modules/
+.next/
+out/
+dist/
+coverage/
+*.log
+.DS_Store
+.env
+.env.*
+!.env.example
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+# local store credentials for live validation (never committed)
+.local-credentials/
+next-env.d.ts
+*.tsbuildinfo

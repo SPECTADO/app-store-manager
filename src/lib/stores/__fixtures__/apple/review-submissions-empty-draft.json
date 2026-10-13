@@ -1,0 +1,10 @@
+{
+  "data": [
+    {
+      "type": "reviewSubmissions", "id": "rs-2",
+      "attributes": { "platform": "IOS", "submittedDate": null, "state": "READY_FOR_REVIEW" },
+      "relationships": { "items": { "data": [] }, "appStoreVersionForReview": { "data": null } }
+    }
+  ],
+  "links": { "self": "https://api.appstoreconnect.apple.com/v1/apps/1000000001/reviewSubmissions" }
+}

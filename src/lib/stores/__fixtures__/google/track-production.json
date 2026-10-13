@@ -1,0 +1,19 @@
+{
+  "track": "production",
+  "releases": [
+    {
+      "name": "3.2.0",
+      "versionCodes": ["320"],
+      "status": "completed",
+      "releaseNotes": [{ "language": "en-US", "text": "Faster checkout" }]
+    },
+    {
+      "name": "3.3.0",
+      "versionCodes": ["330"],
+      "status": "inProgress",
+      "userFraction": 0.2,
+      "releaseNotes": [{ "language": "en-US", "text": "Seat maps" }],
+      "countryTargeting": { "countries": ["CZ"], "includeRestOfWorld": true }
+    }
+  ]
+}

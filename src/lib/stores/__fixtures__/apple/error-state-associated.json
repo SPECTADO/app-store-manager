@@ -1,0 +1,16 @@
+{
+  "errors": [
+    {
+      "id": "6f0a1c2e-0000-4000-8000-000000000008", "status": "409", "code": "STATE_ERROR.ENTITY_STATE_INVALID",
+      "title": "The request cannot be fulfilled because of the state of another resource.",
+      "detail": "reviewSubmissions with id 'null' is not in valid state.",
+      "meta": {
+        "associatedErrors": {
+          "/apps/1000000001": [
+            { "id": "6f0a1c2e-0000-4000-8000-000000000009", "status": "409", "code": "STATE_ERROR.CONCURRENT_REVIEW_SUBMISSION_LIMIT_EXCEEDED", "title": "The request cannot be fulfilled because of the state of another resource.", "detail": "Unable to create reviewSubmission for appId=1000000001 reviewSubmissionType=DEFAULT platform=ANY as maximum limit=5 of concurrency has reached." }
+          ]
+        }
+      }
+    }
+  ]
+}
