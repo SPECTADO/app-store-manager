@@ -59,6 +59,20 @@ export function SystemCard({ system, now, stats }: { system: SystemHealth; now: 
             </Row>
             <Row label="Database file">{formatBytes(system.dbFileBytes)}</Row>
             <Row label="WAL file">{formatBytes(system.walBytes)}</Row>
+            <Row label="S3 backup">
+              {system.backup.lastRunAt ? (
+                <>
+                  <RelativeTime value={system.backup.lastRunAt} now={now} />{' '}
+                  <Badge tone={system.backup.lastStatus === 'ok' ? 'success' : 'danger'}>
+                    {system.backup.lastStatus === 'ok' ? 'ok' : 'failed'}
+                  </Badge>
+                </>
+              ) : system.backup.scheduled ? (
+                'scheduled, not run yet'
+              ) : (
+                'not scheduled'
+              )}
+            </Row>
             <Row label="Migrations applied">
               {system.migrationsApplied}
               {system.migrationsPending > 0 ? ` (${system.migrationsPending} pending)` : ''}

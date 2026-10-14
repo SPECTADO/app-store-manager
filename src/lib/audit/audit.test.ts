@@ -158,7 +158,7 @@ describe('recordAudit and sweep', () => {
 
 describe('params allow-lists', () => {
   it('has an entry for every action and never lists secret-looking free text', () => {
-    expect(Object.keys(AUDIT_PARAM_KEYS)).toHaveLength(35);
+    expect(Object.keys(AUDIT_PARAM_KEYS)).toHaveLength(40);
     for (const keys of Object.values(AUDIT_PARAM_KEYS)) {
       for (const k of keys) expect(k).not.toMatch(/email|notes|whatsNew|secret|password|token|p8|private/i);
     }

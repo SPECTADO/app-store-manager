@@ -45,7 +45,12 @@ const nextConfig: NextConfig = {
   // Native modules must not be bundled by Turbopack.
   serverExternalPackages: ["better-sqlite3", "@node-rs/argon2"],
   poweredByHeader: false,
-  experimental: origins ? { serverActions: { allowedOrigins: origins } } : {},
+  experimental: {
+    ...(origins ? { serverActions: { allowedOrigins: origins } } : {}),
+    // The proxy (src/proxy.ts) buffers request bodies up to this size (Next default 10 MB): the backup restore upload
+    // takes up to 512 MB (docs/design/backup.md §3). Server actions keep their own 1 MB limit.
+    proxyClientMaxBodySize: "520mb",
+  },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

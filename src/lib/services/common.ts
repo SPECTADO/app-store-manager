@@ -105,6 +105,9 @@ function describeRefusal(e: unknown): { errorKind: AuditErrorKind; errorCode: st
  * shutdown() waits for a running mutation and its post-action refresh before it closes the DB.
  */
 export function runStoreAction<S extends Store, T>(spec: StoreActionSpec<S, T>): Promise<T> {
+  if (runtime().backup.restoring) {
+    return Promise.reject(new GuardError('A database restore is running. Try again in a minute.'));
+  }
   const actions = runtime().actions;
   const running = runStoreActionBody(spec);
   actions.add(running);

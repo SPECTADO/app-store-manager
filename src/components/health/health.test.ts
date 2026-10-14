@@ -20,6 +20,7 @@ const system: SystemHealth = {
   keyMismatchAccounts: 2,
   trustProxyWarning: true,
   syncIntervalMinutes: 10,
+  backup: { scheduled: false, lastRunAt: null, lastStatus: null, nextRun: null },
   scheduler: { enabled: true, running: false, lastStart: NOW - 60_000, lastEnd: NOW - 50_000, lastDurationMs: 10_000, lastCounts: { ok: 3, error: 1, deferred: 0 }, nextRun: NOW + 540_000 },
 };
 

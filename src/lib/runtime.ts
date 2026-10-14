@@ -81,6 +81,19 @@ export interface StatsJobStatus {
   inflight: Map<string, Promise<AppStatsRow | null>>;
 }
 
+/** Backup job and restore lock (docs/design/backup.md §4). */
+export interface BackupJobStatus {
+  /** the scheduled S3 backup (backup_target.cron, UTC); null when disabled or not configured */
+  job: Cron | null;
+  nextRun: number | null;
+  /** the running S3 backup's promise (shutdown and restore wait for it), null otherwise */
+  cycle: Promise<unknown> | null;
+  /** true while a restore pauses the jobs and swaps the DB file: store actions and other restores are refused */
+  restoring: boolean;
+  /** the running restore; shutdown waits for it (the restore's own drain does not) */
+  restore: Promise<unknown> | null;
+}
+
 /** Fixed-window login counter (auth/rate-limit.ts). */
 export interface RateLimitCounter {
   count: number;
@@ -97,6 +110,8 @@ export interface Runtime {
   scheduler: SchedulerStatus;
   /** usage-stats job (docs/design/stats.md §5) */
   stats: StatsJobStatus;
+  /** backup job + restore lock (docs/design/backup.md) */
+  backup: BackupJobStatus;
   /** mock mode only; built from the seed on first use */
   mockWorld: MockWorld | null;
   /** adapter instances (with their token/JWT caches), keyed by `${accountId}:${secretUpdatedAt}` */
@@ -110,8 +125,10 @@ export interface Runtime {
    * start jitter of a running cycle (sync.md §1)
    */
   stop: AbortController;
-  /** running runStoreAction calls (mutation + post-action refresh); shutdown waits for them */
+  /** running runStoreAction calls (mutation + post-action refresh) and manual backup work; shutdown waits for them */
   actions: Set<Promise<unknown>>;
+  /** set by shutdown(): a restore must not restart the jobs afterwards */
+  shuttingDown: boolean;
 }
 
 type RuntimeHost = { __sm?: Runtime };
@@ -150,6 +167,8 @@ export function createRuntime(init: Partial<Runtime> = {}): Runtime {
       cycle: null,
       inflight: new Map(),
     },
+    backup: { job: null, nextRun: null, cycle: null, restoring: false, restore: null },
+    shuttingDown: false,
     mockWorld: null,
     adapterCache: new Map(),
     rateLimits: new Map(),
@@ -178,6 +197,7 @@ export function resetRuntime(init: Partial<Runtime> = {}): Runtime {
     prev.scheduler.job?.stop();
     prev.scheduler.housekeepingJob?.stop();
     prev.stats.job?.stop();
+    prev.backup.job?.stop();
     if (prev.stats.catchupTimer) clearTimeout(prev.stats.catchupTimer);
     for (const t of prev.timers) clearTimeout(t);
     prev.timers.clear();

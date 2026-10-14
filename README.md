@@ -128,6 +128,27 @@ Details: [docs/design/stats.md](docs/design/stats.md), ADR-0018 and ADR-0019.
 
 ## Backups and restore
 
+**In the app (admins, Backup page `/admin/backup`; [docs/design/backup.md](docs/design/backup.md), ADR-0022):**
+- **Download backup** saves a `store-manager-<UTC ts>.smbak` file: the whole database (users, store accounts,
+  products, snapshots, stats, icons, audit log), gzipped and encrypted (AES-256-GCM) with a key derived from
+  `STORE_MANAGER_MASTER_KEY`. Only an instance with the **same master key** can restore it. Store the key apart
+  from the backups.
+- **Scheduled S3 backups:** set the S3 target on the same page: endpoint (empty = AWS), region, bucket, prefix,
+  path-style for MinIO and most self-hosted services, access key id and secret, a 5-field cron in UTC (default
+  `0 3 * * 0`, Sundays 03:00) and how many to keep (default 8). Tick "Scheduled backups on". After each upload the
+  app deletes its own older `store-manager-*.smbak` objects under the prefix beyond that number. The key needs
+  `s3:PutObject`, `s3:GetObject`, `s3:ListBucket` and `s3:DeleteObject` on the prefix. **Test connection** writes,
+  lists and deletes a probe object; **Back up to S3 now** runs one backup. The last run shows on the page and the
+  health page.
+- **Restore** from an uploaded file or from the S3 list. You type `RESTORE` to confirm. It replaces the whole
+  database (all or nothing): the file is checked first (key, integrity, not from a newer app version), sync pauses,
+  `pre-restore-<UTC ts>.db` (newest three kept) is written next to the database, and the restored database is
+  migrated. Users, sessions and the S3 settings come from the backup, so you may have to sign in again. On a fresh
+  instance, enter the S3 settings first, then restore from the list.
+- Without the app (e.g. it cannot boot): the `.smbak` layout is in docs/design/backup.md §2. Decrypting it needs
+  the master key; the result is a plain SQLite file to put in place as below.
+
+**On the host:**
 - The database is one SQLite file (WAL mode) on the `/data` volume. Back it up with the container stopped, or
   online with `sqlite3 /data/store-manager.db ".backup /data/manual-backup.db"`. Back up the master key
   separately: the database alone cannot decrypt the store secrets.

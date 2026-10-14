@@ -25,3 +25,4 @@ their status to Accepted (or supersede them) once confirmed.
 
 - [ADR-0020](0020-app-icons-cached-locally.md) — App icons are downloaded by the sync cycle and served from our own origin
 - [ADR-0021](0021-docker-image-ci-ghcr.md) — GitHub Actions builds the Docker image and pushes it to GHCR
+- [ADR-0022](0022-encrypted-sqlite-backups-s3.md) — Full backups are encrypted SQLite snapshots, restored in place, pushed to S3 on a schedule

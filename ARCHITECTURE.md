@@ -1,14 +1,15 @@
 # Store Manager: Architecture
 
 Status: built 2026-10-13 (v1, verified in mock mode; Apple read path validated live 2026-10-13, see §12; Google and all mutations pending).
-v1.1 usage stats built 2026-10-13 ([stats](docs/design/stats.md), ADR-0018, ADR-0019; verified in mock mode, live stats run pending, §12). Design of 2026-10-12. Inputs: `BRIEF.md`, ADR-0001…0010 (`docs/adr/`),
+v1.1 usage stats built 2026-10-13 ([stats](docs/design/stats.md), ADR-0018, ADR-0019; verified in mock mode, live stats run pending, §12).
+Backup and restore built 2026-10-14 ([backup](docs/design/backup.md), ADR-0022; verified against an S3 emulator, a real S3 bucket pending). Design of 2026-10-12. Inputs: `BRIEF.md`, ADR-0001…0010 (`docs/adr/`),
 `docs/research/*`. Synthesized from two design candidates: the domain-first candidate as the base, with the
 runtime seam, the post-action re-sync, the strict Play review policy, the partial-acceptance flow and the security
 headers taken from the workflow-first candidate.
 Detail docs: [domain-model](docs/design/domain-model.md) · [db-schema](docs/design/db-schema.md) ·
 [store-adapter](docs/design/store-adapter.md) · [sync](docs/design/sync.md) · [screens](docs/design/screens.md) ·
 [security](docs/design/security.md) · [testing](docs/design/testing.md) · [work-breakdown](docs/design/work-breakdown.md) ·
-[stats](docs/design/stats.md) (usage stats, v1.1).
+[stats](docs/design/stats.md) (usage stats, v1.1) · [backup](docs/design/backup.md) (backup and restore).
 
 ## 1. Shape
 One Next.js 16.3 process (App Router, Turbopack, `proxy.ts`, async request APIs; pinned 16.3.8 per ADR-0007,
@@ -32,6 +33,7 @@ The design starts from the stores:
 | Store state | Snapshot, classification, release stages, Apple draft planner | `src/lib/domain/**` (pure), `src/lib/sync/**` |
 | Operations | TestFlight, Play tracks, releases (all mutations) | `src/lib/services/*.ts` |
 | Audit | AuditEntry (pending → ok/error), incl. the System actor of scheduled setup calls | `src/lib/audit/*` |
+| Backup | BackupTarget (one row: S3 settings, encrypted secret, last run), `.smbak` file, restore | `src/lib/backup/*`, `src/app/(app)/admin/backup/**` ([backup](docs/design/backup.md), ADR-0022) |
 | Usage stats | AppStats (one summary row per app), AppStatsDaily (per-date values), report cursor | `src/lib/domain/stats/*` (pure), `src/lib/sync/stats-{app,job}.ts`, `src/lib/services/stats.ts`, `src/lib/stores/{apple,google}/live/stats.ts`, `google/live/gcs.ts`, `src/lib/stores/download.ts` |
 | UI | routes, primitives | `src/app/**`, `src/components/**` |
 
@@ -78,7 +80,8 @@ These are enforced by review, plus grep guards in `tests/guards.test.ts` (incl. 
   the fixed rule "sync and actions never hold two edits for one package" true in production.
 - `src/lib/domain` imports only types. It has no DB, no fetch and no `Date.now()`; time is a parameter.
 - Adapters never touch the DB or the audit log. They throw `StoreError` only.
-- Only `stores/registry.ts` reads `secretEnc` and calls `decryptSecret`.
+- Only `stores/registry.ts` reads `store_accounts.secretEnc` and calls `decryptSecret`. The one other caller is
+  `backup/target.ts`, for the S3 secret of `backup_target` (ADR-0022). A grep guard pins both.
 - Pages read snapshots, not stores (ADR-0005). The exceptions are explicit on-demand reads, never cached:
   tester lists, Play tester Google Groups, release-wizard context and the app list when linking (ADR-0015).
 - Every mutating store call goes through `runStoreAction`. That path is: fresh read, then the
@@ -135,6 +138,17 @@ runCycle → runAll (above) → refreshIcons: apps with no icon, or ok/none ≥ 
 Dashboard Product column ← <img src=/icons/<storeAppId>?v=<fetchedAt>> ← route handler (session required) ← app_icons
 ```
 
+## 5.3 Data flow: backup and restore ([backup](docs/design/backup.md), ADR-0022)
+```
+Download  GET /admin/backup/download (admin) → VACUUM INTO tmp → gzip → AES-GCM(HKDF(master key)) → .smbak
+S3        croner backup_target.cron | "Back up to S3 now" → snapshot → withAudit('backup.upload') { SigV4 PutObject
+          → ListObjectsV2 → DeleteObject beyond `keep` } → backup_target.last* (System actor when scheduled)
+Restore   POST /admin/backup/restore (multipart, Origin check) | restoreFromS3Action (GetObject)
+          → validate (keyFp, tag, sha256, integrity_check, tables, migration level) → pause + drain
+          → VACUUM INTO pre-restore-<ts>.db → close · rename · reopen → migrate · reclassify · sweep
+          → audit 'backup.restore' in the restored DB → resume jobs
+```
+
 ## 6. Data flow: release actions
 Google production release (start or hotfix):
 ```
@@ -175,6 +189,12 @@ It calls `boot()`:
 6. `sweepInterrupted()`: audit rows still `pending` become `interrupted`.
 7. `bootstrapAdmin()`.
 8. Start the scheduler, unless `SYNC_ENABLED=false`. The first cycle runs 15 s later via `setTimeout`.
+9. `startBackupJob()`: the S3 backup cron (`backup_target.cron`, UTC), only when the target is enabled and
+   configured. Independent of `SYNC_ENABLED`. Saving the settings re-creates it.
+
+A restore ([backup](docs/design/backup.md) §4) re-runs steps 4–6 and 8–9 on the restored file in place:
+`runtime().stop` aborted, jobs stopped, in-flight work drained (`waitForPendingWork`), the file swapped
+synchronously, then a fresh `stop` controller. `runStoreAction` refuses while `runtime().backup.restoring`.
 
 Docker: `node:22-bookworm-slim`, `output: 'standalone'`, copies `drizzle/`, runs as `node`, `VOLUME /data`.
 `HEALTHCHECK` is a node script that calls `/api/health`, which checks the DB only, never the scheduler. One

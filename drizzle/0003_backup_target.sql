@@ -1,0 +1,22 @@
+CREATE TABLE `backup_target` (
+	`id` text PRIMARY KEY NOT NULL,
+	`enabled` integer DEFAULT false NOT NULL,
+	`endpoint` text DEFAULT '' NOT NULL,
+	`region` text DEFAULT 'us-east-1' NOT NULL,
+	`bucket` text DEFAULT '' NOT NULL,
+	`prefix` text DEFAULT '' NOT NULL,
+	`force_path_style` integer DEFAULT false NOT NULL,
+	`access_key_id` text DEFAULT '' NOT NULL,
+	`secret_enc` text,
+	`cron` text DEFAULT '0 3 * * 0' NOT NULL,
+	`keep` integer DEFAULT 8 NOT NULL,
+	`last_run_at` integer,
+	`last_status` text,
+	`last_error` text,
+	`last_object_key` text,
+	`last_bytes` integer,
+	`last_duration_ms` integer,
+	`updated_by_id` text,
+	`updated_at` integer NOT NULL,
+	FOREIGN KEY (`updated_by_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE set null
+);

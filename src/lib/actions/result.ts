@@ -1,6 +1,7 @@
 import { unstable_rethrow } from 'next/navigation';
 import { z } from 'zod';
 import { log } from '@/lib/log';
+import { runtime } from '@/lib/runtime';
 import { type StoreErrorDetail, type StoreErrorKind, isStoreError, storeErrorMessage } from '@/lib/stores/errors';
 
 /** Server-action result (screens.md §2). Only `{kind, message}` and store details ever reach the client. */
@@ -73,6 +74,8 @@ export function fromStoreError(e: unknown): ActionResult {
   }
   if (isGuardError(e)) return errorResult('guard', e.message);
   if (e instanceof z.ZodError) return fromZod(e);
+  // During a restore the old DB is read-only (docs/design/backup.md §4): the write was refused, not lost.
+  if (runtime().backup.restoring) return errorResult('guard', 'A database restore is running. Try again in a minute.');
   log.error('action failed', { error: e });
   return errorResult('internal', 'Something went wrong. Check the server log.');
 }

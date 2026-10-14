@@ -192,3 +192,18 @@ or WebP (never SVG), plus `Content-Security-Policy: default-src 'none'` and
 `Cache-Control: private, max-age=604800, immutable` (the URL carries `?v=<fetchedAt>`). The CSP `img-src` is
 unchanged: the browser never loads Apple or Google origins. The server fetches icons without credentials, and
 each download is capped at 2 MiB.
+
+## 15. Backup and restore (2026-10-14; ADR-0022, [backup](backup.md))
+- A `.smbak` holds the whole DB, including the Argon2 hashes, session hashes and the audit log. It is AES-256-GCM
+  encrypted with `HKDF-SHA256(master key, info "store-manager/backup/v1")`. The clear-text manifest (no secrets:
+  versions, `keyFp`, sizes, sha256) is the AAD. A different key is refused by fingerprint before decrypting.
+- The S3 secret access key is a secret envelope (§1) with AAD `backup_target:default:secret`. It is write-only
+  in the UI (an empty field keeps it) and read only by `src/lib/backup/target.ts`. A test renders the page and
+  asserts that neither the secret nor its envelope reaches the tree. Audit params of `backup.target_save` carry
+  `keyChanged`, never the key.
+- `GET /admin/backup/download` and `POST /admin/backup/restore` are route handlers: admin role checked on every
+  call (401 / 403). The POST also requires an `Origin` equal to `BASE_URL`'s host or the forwarded / direct
+  `Host` (route handlers get no server-action Origin check, §5); a missing Origin is refused. Typed `RESTORE` is
+  checked on the server. Uploads are capped at 512 MB; `experimental.proxyClientMaxBodySize` is 520 MB for that
+  route's sake (it applies to every request the proxy sees; server actions keep their own 1 MB limit).
+- S3 errors shown to admins carry the S3 code and message only. URLs, signatures and headers are never logged.

@@ -42,6 +42,11 @@ export const AUDIT_PARAM_KEYS: Record<AuditAction, readonly string[]> = {
   'google.release.submit': ['track', 'versionCode', 'versionCodes', 'status', 'mode', 'fraction', 'releaseName', 'superseded'],
   'google.release.rollout': ['track', 'versionCodes', 'op', 'from', 'to', 'fraction', 'percent', 'superseded'],
   'mock.advance_review': ['versionId', 'result', 'seconds'],
+  'backup.download': ['file', 'bytes'],
+  'backup.upload': ['key', 'bytes', 'trigger', 'deleted'],
+  'backup.restore': ['source', 'key', 'file', 'createdAt', 'appVersion', 'migrations', 'safetyCopy'],
+  'backup.target_save': ['enabled', 'endpoint', 'region', 'bucket', 'prefix', 'forcePathStyle', 'accessKeyId', 'cron', 'keep', 'keyChanged'],
+  'backup.target_test': ['bucket', 'prefix'],
 };
 
 /** Keeps only the allow-listed keys, then runs the log redactor over the remaining values. */

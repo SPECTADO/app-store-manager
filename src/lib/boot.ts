@@ -6,11 +6,12 @@ import { migrationsFolder, pendingMigrationCount, runMigrations } from '@/lib/db
 import { env } from '@/lib/env';
 import { log } from '@/lib/log';
 import { bootstrapAdmin } from '@/lib/auth/bootstrap';
+import { startBackupJob } from '@/lib/backup/service';
 import { sweepInterrupted } from '@/lib/audit/audit';
 import { reclassifyAll } from '@/lib/sync/reclassify-all';
 import { shutdown, startScheduler } from '@/lib/sync/scheduler';
 
-/** boot() order (ARCHITECTURE.md §7): env, db, backup-if-pending, migrate, reclassify, audit sweep, bootstrap, scheduler. */
+/** boot() order (ARCHITECTURE.md §7): env, db, backup-if-pending, migrate, reclassify, audit sweep, bootstrap, scheduler, backup job. */
 
 const BACKUP_KEEP = 3;
 const BACKUP_PATTERN = /^backup-\d{8}T\d{6}Z\.db$/;
@@ -63,6 +64,7 @@ export async function boot(): Promise<void> {
   }
   if (e.SYNC_ENABLED) startScheduler(); // 8.
   else log.info('scheduler disabled (SYNC_ENABLED=false)');
+  startBackupJob(); // 9. scheduled S3 backup, when the target is enabled (docs/design/backup.md §4)
   installProcessSignalHandlers();
   log.info('store manager booted', { mode: e.STORE_MODE });
 }

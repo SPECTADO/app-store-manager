@@ -292,6 +292,7 @@ describe('health SystemCard stats', () => {
   const system: SystemHealth = {
     appVersion: '0.1.0', storeMode: 'mock', nodeEnv: 'production', dbFileBytes: 1, walBytes: 0, migrationsApplied: 2, migrationsPending: 0,
     keyMismatchAccounts: 0, trustProxyWarning: false, syncIntervalMinutes: 10,
+  backup: { scheduled: false, lastRunAt: null, lastStatus: null, nextRun: null },
     scheduler: { enabled: true, running: false, lastStart: null, lastEnd: null, lastDurationMs: null, lastCounts: null, nextRun: null },
   };
   it('shows last/next run, counts and stale apps', () => {

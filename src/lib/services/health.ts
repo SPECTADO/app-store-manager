@@ -5,6 +5,7 @@ import pkg from '../../../package.json';
 import { appStats, products, snapshots, storeAccounts, storeApps } from '@/db/schema';
 import { GuardError } from '@/lib/actions/result';
 import { recordAudit } from '@/lib/audit/audit';
+import { getTargetView } from '@/lib/backup/target';
 import { keyFingerprint } from '@/lib/crypto/secretbox';
 import { db } from '@/lib/db';
 import { migrationsFolder, pendingMigrationCount } from '@/lib/db/migrate';
@@ -61,6 +62,8 @@ export interface SystemHealth {
   trustProxyWarning: boolean;
   syncIntervalMinutes: number;
   scheduler: SchedulerView;
+  /** scheduled S3 backup (docs/design/backup.md §4) */
+  backup: { scheduled: boolean; lastRunAt: number | null; lastStatus: 'ok' | 'error' | null; nextRun: number | null };
 }
 
 export interface AccountHealthView {
@@ -166,6 +169,16 @@ function migrationsApplied(): number {
   return (sqlite.prepare('SELECT count(*) AS n FROM __drizzle_migrations').get() as { n: number }).n;
 }
 
+function backupView(): SystemHealth['backup'] {
+  const t = getTargetView();
+  return {
+    scheduled: runtime().backup.job !== null,
+    lastRunAt: t.lastRunAt,
+    lastStatus: t.lastStatus,
+    nextRun: runtime().backup.nextRun,
+  };
+}
+
 export function getSystemHealth(): SystemHealth {
   const e = env();
   const file = e.DATABASE_PATH;
@@ -190,6 +203,7 @@ export function getSystemHealth(): SystemHealth {
     trustProxyWarning: e.NODE_ENV === 'production' && !e.TRUST_PROXY,
     syncIntervalMinutes: e.SYNC_INTERVAL_MINUTES,
     scheduler: schedulerView(),
+    backup: backupView(),
   };
 }
 

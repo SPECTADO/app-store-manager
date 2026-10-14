@@ -15,6 +15,7 @@ export function navItemsFor(role: Actor['role']): NavItem[] {
     items.push(
       { href: '/admin/accounts', label: 'Store accounts' },
       { href: '/admin/users', label: 'Users' },
+      { href: '/admin/backup', label: 'Backup' },
     );
   }
   return items;

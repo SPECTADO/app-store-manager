@@ -22,8 +22,9 @@ describe('AppShell', () => {
   });
   it('shows admin links only to admins', () => {
     expect(navItemsFor('member').map((i) => i.href)).not.toContain('/admin/users');
+    expect(navItemsFor('member').map((i) => i.href)).not.toContain('/admin/backup');
     expect(navItemsFor('admin').map((i) => i.href)).toEqual(
-      expect.arrayContaining(['/admin/accounts', '/admin/users']),
+      expect.arrayContaining(['/admin/accounts', '/admin/users', '/admin/backup']),
     );
     expect(render(adminActor, 'live')).toContain('/admin/users');
     expect(render(memberActor, 'live')).not.toContain('/admin/users');

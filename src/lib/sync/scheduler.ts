@@ -155,31 +155,29 @@ export function runHousekeeping(now: () => number = Date.now): HousekeepingResul
 }
 
 /**
- * Everything shutdown() waits for: the running sync and stats cycles, in-flight refreshApp / refreshStats runs and
- * running store actions.
+ * Everything shutdown() and a restore wait for: the running sync, stats and backup cycles, in-flight refreshApp /
+ * refreshStats runs and running store actions.
  */
-function pendingWork(): Promise<unknown>[] {
+function pendingWork(includeRestore: boolean): Promise<unknown>[] {
   const rt = runtime();
   return [
+    ...(includeRestore && rt.backup.restore ? [rt.backup.restore] : []),
     ...(rt.scheduler.cycle ? [rt.scheduler.cycle] : []),
     ...[...rt.inflight.values()].map((e) => e.rerun ?? e.promise),
     ...rt.actions,
     ...(rt.stats.cycle ? [rt.stats.cycle] : []),
     ...rt.stats.inflight.values(),
+    ...(rt.backup.cycle ? [rt.backup.cycle] : []),
   ];
 }
 
 /**
- * SIGTERM (sync.md §1): abort runtime().stop (no new cycle, no new app in the running cycle, no new store read),
- * stop the jobs (sync, housekeeping, usage stats and its catch-up timer), wait up to `waitMs` for the running
- * cycles, in-flight syncs and stats runs and running store actions, close the DB.
- * The wait re-checks until nothing is pending, because a settling read can still hand over to work that was
- * already queued (a shared re-run, an action's post-mutation refresh).
+ * Waits up to `waitMs` until nothing is pending. Re-checks until the list is empty, because a settling read can
+ * still hand over to work that was already queued (a shared re-run, an action's post-mutation refresh). Returns
+ * false when the budget ran out with work still running. A restore calls it without `includeRestore` (it would
+ * wait for itself); shutdown includes the running restore.
  */
-export async function shutdown(waitMs: number = SHUTDOWN_WAIT_MS): Promise<void> {
-  const rt = runtime();
-  rt.stop.abort();
-  stopScheduler();
+export async function waitForPendingWork(waitMs: number = SHUTDOWN_WAIT_MS, includeRestore = false): Promise<boolean> {
   let timer: NodeJS.Timeout | undefined;
   let timedOut = false;
   const timeout = new Promise<void>((resolve) => {
@@ -190,7 +188,7 @@ export async function shutdown(waitMs: number = SHUTDOWN_WAIT_MS): Promise<void>
   });
   // Each promise is awaited once: a settled one that is still listed must not spin this loop on microtasks.
   const seen = new Set<Promise<unknown>>();
-  const fresh = () => pendingWork().filter((p) => !seen.has(p));
+  const fresh = () => pendingWork(includeRestore).filter((p) => !seen.has(p));
   try {
     for (let pending = fresh(); pending.length > 0 && !timedOut; pending = fresh()) {
       for (const p of pending) seen.add(p);
@@ -199,7 +197,25 @@ export async function shutdown(waitMs: number = SHUTDOWN_WAIT_MS): Promise<void>
   } finally {
     clearTimeout(timer);
   }
-  if (timedOut) log.warn('shutdown wait budget exhausted; closing the database with work still running');
+  return !timedOut;
+}
+
+/**
+ * SIGTERM (sync.md §1): abort runtime().stop (no new cycle, no new app in the running cycle, no new store read),
+ * stop the jobs (sync, housekeeping, usage stats and its catch-up timer, backup), wait up to `waitMs` for the
+ * running cycles, in-flight syncs and stats runs, a running backup or restore and running store actions, close the DB.
+ */
+export async function shutdown(waitMs: number = SHUTDOWN_WAIT_MS): Promise<void> {
+  const rt = runtime();
+  rt.shuttingDown = true;
+  rt.stop.abort();
+  stopScheduler();
+  rt.backup.job?.stop();
+  rt.backup.job = null;
+  rt.backup.nextRun = null;
+  if (!(await waitForPendingWork(waitMs, true))) {
+    log.warn('shutdown wait budget exhausted; closing the database with work still running');
+  }
   try {
     rt.db?.$client.close();
     rt.db = null;

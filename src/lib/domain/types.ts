@@ -233,7 +233,12 @@ export type AuditAction =
   | 'google.track.promote'
   | 'google.release.submit'
   | 'google.release.rollout'
-  | 'mock.advance_review';
+  | 'mock.advance_review'
+  | 'backup.download'
+  | 'backup.upload'
+  | 'backup.restore'
+  | 'backup.target_save'
+  | 'backup.target_test';
 
 /** audit_log.error_kind: a StoreErrorKind or one of these. */
 export type AuditErrorKind = StoreErrorJson['kind'] | 'guard' | 'internal' | 'interrupted';

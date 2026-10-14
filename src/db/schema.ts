@@ -251,6 +251,34 @@ export const appIcons = sqliteTable('app_icons', {
   attemptedAt: ts('attempted_at').notNull(), // drives the 24 h (ok/none) or 1 h (error) refresh
 });
 
+/**
+ * The S3 target of scheduled and manual backups (docs/design/backup.md, ADR-0022). One row, id 'default'. The secret
+ * access key is a secret envelope with AAD `backup_target:default:secret`; only src/lib/backup/target.ts reads it.
+ */
+export const backupTarget = sqliteTable('backup_target', {
+  id: text('id').primaryKey(), // always 'default'
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(false), // scheduled backups on/off
+  endpoint: text('endpoint').notNull().default(''), // '' = AWS (https://s3.<region>.amazonaws.com)
+  region: text('region').notNull().default('us-east-1'),
+  bucket: text('bucket').notNull().default(''),
+  prefix: text('prefix').notNull().default(''), // e.g. 'store-manager/'; objects are <prefix>store-manager-<ts>.smbak
+  forcePathStyle: integer('force_path_style', { mode: 'boolean' }).notNull().default(false), // MinIO and most self-hosted
+  accessKeyId: text('access_key_id').notNull().default(''),
+  secretEnc: text('secret_enc'), // envelope; null until set
+  cron: text('cron').notNull().default('0 3 * * 0'), // UTC, 5 fields; default Sunday 03:00
+  keep: integer('keep').notNull().default(8), // retention: newest N objects under the prefix
+  lastRunAt: ts('last_run_at'),
+  lastStatus: text('last_status', { enum: ['ok', 'error'] }),
+  lastError: text('last_error'), // redacted, display only
+  lastObjectKey: text('last_object_key'),
+  lastBytes: integer('last_bytes'),
+  lastDurationMs: integer('last_duration_ms'),
+  updatedById: text('updated_by_id').references(() => users.id, { onDelete: 'set null' }),
+  updatedAt: ts('updated_at')
+    .notNull()
+    .$defaultFn(() => new Date()), // settings saved (run results do not touch it)
+});
+
 export type UserRow = typeof users.$inferSelect;
 export type NewUserRow = typeof users.$inferInsert;
 export type SessionRow = typeof sessions.$inferSelect;
@@ -269,3 +297,4 @@ export type NewAppStatsRow = typeof appStats.$inferInsert;
 export type AppStatsDailyRow = typeof appStatsDaily.$inferSelect;
 export type NewAppStatsDailyRow = typeof appStatsDaily.$inferInsert;
 export type AppIconRow = typeof appIcons.$inferSelect;
+export type BackupTargetRow = typeof backupTarget.$inferSelect;

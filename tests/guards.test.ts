@@ -85,6 +85,15 @@ describe("grep guards", () => {
     expect(offenders.map(rel)).toEqual([]);
   });
 
+  it("calls decryptSecret only from stores/registry.ts and backup/target.ts (ARCHITECTURE.md §4, ADR-0022)", () => {
+    const callers = all
+      .filter((f) => !isTest(f) && !posix(f).startsWith("src/lib/crypto/"))
+      .filter((f) => code(f).includes("decryptSecret("))
+      .map(posix)
+      .sort();
+    expect(callers).toEqual(["src/lib/backup/target.ts", "src/lib/stores/registry.ts"]);
+  });
+
   it("calls ensureStatsSetup( only from sync/stats-app.ts, inside the audited setup (ADR-0019)", () => {
     const callers = all
       .filter((f) => !posix(f).startsWith("src/lib/stores/") && !isTest(f))
