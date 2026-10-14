@@ -24,3 +24,4 @@ their status to Accepted (or supersede them) once confirmed.
 - [ADR-0019](0019-stats-setup-outside-runstoreaction.md) — The scheduler creates Apple analytics report requests outside runStoreAction, as the System actor (proposed)
 
 - [ADR-0020](0020-app-icons-cached-locally.md) — App icons are downloaded by the sync cycle and served from our own origin
+- [ADR-0021](0021-docker-image-ci-ghcr.md) — GitHub Actions builds the Docker image and pushes it to GHCR

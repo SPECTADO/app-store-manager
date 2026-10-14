@@ -26,6 +26,7 @@ docs
 *.md
 Dockerfile
 docker-compose.yml
+.github
 .dockerignore
 .claude
 .vscode

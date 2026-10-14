@@ -111,6 +111,11 @@ Details: [docs/design/stats.md](docs/design/stats.md), ADR-0018 and ADR-0019.
   (`experimental.serverActions.allowedOrigins`, read when `next build` runs). `docker compose` passes `BASE_URL`
   from `.env` as a build argument; with plain Docker use `docker build --build-arg BASE_URL=https://… .`.
   The runtime `BASE_URL` is still required for invite links and cookies.
+- **Prebuilt image (CI).** `.github/workflows/docker.yml` builds the image on every PR and pushes
+  `ghcr.io/piletilevi/app-store-manager` on pushes to main (`latest`, `sha-<short>`) and on `vX.Y.Z` tags
+  (`X.Y.Z`, `X.Y`), linux/amd64 (ADR-0021). The baked `BASE_URL` comes from the repository variable `BASE_URL`.
+  To use it, `docker login ghcr.io` (the package is private) and replace `build:` in `docker-compose.yml` with
+  `image: ghcr.io/piletilevi/app-store-manager:latest`.
 - **`TRUST_PROXY`.** Off by default: login throttling is then per email only (5 failures per 15 min). Turn it on
   only when the proxy overwrites `X-Forwarded-For`; the per-IP limits then apply too.
 - **Health.** `GET /api/health` checks the database only and is public; the image's `HEALTHCHECK` calls it.

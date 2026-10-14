@@ -179,6 +179,7 @@ It calls `boot()`:
 Docker: `node:22-bookworm-slim`, `output: 'standalone'`, copies `drizzle/`, runs as `node`, `VOLUME /data`.
 `HEALTHCHECK` is a node script that calls `/api/health`, which checks the DB only, never the scheduler. One
 replica only. pnpm with exact pins and a 7-day release-age delay (ADR-0007).
+CI (`.github/workflows/docker.yml`, ADR-0021) builds the image on PRs and pushes it to GHCR from main and `v*` tags.
 
 ## 8. Configuration (env, validated in `src/lib/env.ts`)
 | Var | Required | Default | Purpose |
