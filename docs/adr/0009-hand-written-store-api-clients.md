@@ -1,3 +1,6 @@
+---
+spoor_id: 487e5206-ef42-431c-88fa-296885c1318e
+---
 # ADR-0009: Hand-written store API clients behind a store adapter interface
 
 - **Status:** Accepted

@@ -1,3 +1,6 @@
+---
+spoor_id: f56a8da0-619b-48a5-b6b2-2030ec028aab
+---
 # ADR-0005: Background sync into cached store snapshots
 
 - **Status:** Accepted

@@ -1,3 +1,6 @@
+---
+spoor_id: 633829f9-8dcc-44fc-b7aa-717ea048db20
+---
 # ADR-0011: All process-wide mutable state lives on one runtime object
 
 - **Status:** Proposed

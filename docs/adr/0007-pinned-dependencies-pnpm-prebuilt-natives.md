@@ -1,3 +1,6 @@
+---
+spoor_id: d033af9a-acc8-4539-b57b-9962fb2ccc76
+---
 # ADR-0007: Exact-pinned dependencies via pnpm with a release-age delay; prebuilt native modules
 
 - **Status:** Accepted

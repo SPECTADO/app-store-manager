@@ -1,3 +1,6 @@
+---
+spoor_id: d2c1d4c2-053b-4931-8c78-1b8030502458
+---
 # ADR-0012: Snapshots store normalized state plus derived entries as JSON; boot reclassifies old rows
 
 - **Status:** Proposed

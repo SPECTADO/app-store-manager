@@ -1,3 +1,6 @@
+---
+spoor_id: 31d6a0ac-6f4c-4ba7-8a4a-181f89dddb07
+---
 # ADR-0006: Products group one Apple app and one Google app; builds come from CI
 
 - **Status:** Accepted

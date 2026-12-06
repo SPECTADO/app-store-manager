@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "spoor": {
+      "type": "http",
+      "url": "https://spoor.spectado.com/p/appstore-manager/mcp",
+      "headers": {
+        "Authorization": "Bearer ${SPOOR_TOKEN}"
+      },
+      "alwaysLoad": true
+    }
+  }
+}

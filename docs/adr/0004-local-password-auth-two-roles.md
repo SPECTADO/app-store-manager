@@ -1,3 +1,6 @@
+---
+spoor_id: 4bdd3f08-b414-4193-b4c7-4399deae9e2b
+---
 # ADR-0004: Local email + password auth with admin and member roles
 
 - **Status:** Accepted

@@ -1,3 +1,6 @@
+---
+spoor_id: c70a3b5e-9367-4e8c-883a-499ab696a45d
+---
 # ADR-0003: Store credentials encrypted at rest and write-only
 
 - **Status:** Accepted

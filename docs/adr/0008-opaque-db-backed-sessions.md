@@ -1,3 +1,6 @@
+---
+spoor_id: bec0e5f2-a102-44a8-b359-59ed00fb6521
+---
 # ADR-0008: Opaque database-backed session and invite tokens
 
 - **Status:** Accepted

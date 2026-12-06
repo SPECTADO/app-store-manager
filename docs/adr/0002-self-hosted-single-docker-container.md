@@ -1,3 +1,6 @@
+---
+spoor_id: 1e35ef7d-64f5-4c58-aa1d-5c3424a056ae
+---
 # ADR-0002: Self-hosted single Docker container with SQLite on a volume
 
 - **Status:** Accepted

@@ -1,3 +1,6 @@
+---
+spoor_id: cbb98417-139d-499d-90a8-85463556aace
+---
 # ADR-0001: Single-process Next.js + TypeScript + SQLite stack
 
 - **Status:** Accepted

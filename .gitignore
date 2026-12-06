@@ -17,3 +17,5 @@ data/
 .local-credentials/
 next-env.d.ts
 *.tsbuildinfo
+.claude/settings.local.json
+.spoor/

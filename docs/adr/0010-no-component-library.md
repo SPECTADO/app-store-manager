@@ -1,3 +1,6 @@
+---
+spoor_id: 78023367-4f85-4da1-aaa6-4dc8167cee32
+---
 # ADR-0010: Hand-rolled Tailwind UI on native HTML elements, no component library
 
 - **Status:** Accepted
