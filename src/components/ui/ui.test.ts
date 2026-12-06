@@ -5,7 +5,7 @@ import { errorResult, idleResult, okResult } from '@/lib/actions/result';
 import { BuildPicker } from '../play/build-picker';
 import { BucketChip } from './bucket-chip';
 import { channelStateMeta, ChannelStateBadge } from './channel-state-badge';
-import { CopyField } from './copy-field';
+import { CopyField, copyText } from './copy-field';
 import { SelectTable, selectableIds } from './select-table';
 import { SetupHint } from './setup-hint';
 import { ConfirmDialog } from './confirm-dialog';
@@ -100,6 +100,24 @@ describe('ConfirmDialog markup', () => {
     expect(out).toContain('3.2.0');
     expect(out).toMatch(/<button[^>]*type="submit"[^>]*disabled/);
   });
+  it('gives each C2 input its own id, also for two dialogs with the same token, and the label points at it', () => {
+    const one = (label: string) => h(ConfirmDialog, { key: label, action: noop, triggerLabel: label, title: label, mode: 'c2', token: 'expire 3', children: 'x' });
+    const out = html(h('div', null, one('A'), one('B')));
+    const ids = [...out.matchAll(/<input[^>]*name="confirm"[^>]*>/g)].map((m) => /\bid="([^"]+)"/.exec(m[0])?.[1]);
+    const fors = [...out.matchAll(/<label for="([^"]+)"/g)].map((m) => m[1]);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
+    expect(fors).toEqual(ids);
+    expect(ids.every((id) => id && !/\s/.test(id))).toBe(true);
+  });
+  it('form mode shows a failed result inside the dialog (it stays open) and nothing for an idle or ok result', () => {
+    const dialog = (result: Parameters<typeof FormMessage>[0]['result']) =>
+      html(h(ConfirmDialog, { action: noop, triggerLabel: 'Invite', title: 'Invite', result, children: 'fields' }));
+    const failed = dialog(errorResult('guard', 'App access can be limited only for some roles'));
+    expect(failed.slice(failed.indexOf('<dialog'))).toContain('App access can be limited only for some roles');
+    expect(dialog(idleResult)).not.toContain('role="alert"');
+    expect(dialog(okResult('Invitation sent'))).not.toContain('Invitation sent');
+  });
   it('blocked disables confirm in C1', () => {
     const out = html(h(ConfirmDialog, { action: noop, triggerLabel: 'S', title: 'S?', blocked: true, children: 'x' }));
     expect(out).toMatch(/<button[^>]*type="submit"[^>]*disabled/);
@@ -115,6 +133,10 @@ describe('BuildPicker', () => {
     expect(out).toContain('Release 3.3 (330)');
     expect(out).toContain('name="manualVersionCode"');
     expect(html(h(BuildPicker, { options: [], allowManual: false }))).not.toContain('manualVersionCode');
+  });
+  it('shows a typed versionCode again', () => {
+    const out = html(h(BuildPicker, { options: [], manualDefaultValue: '345' }));
+    expect(out).toMatch(/<input[^>]*name="manualVersionCode"[^>]*value="345"/);
   });
 });
 
@@ -163,6 +185,23 @@ describe('SelectTable', () => {
     expect(out).toContain('Used by a group');
     expect(out).toContain('Expired');
   });
+  it('names each checkbox by the row label, not the id, and points at the reason of a disabled row', () => {
+    const labelled = [
+      { id: '6b1f0c1e-3c5d', label: '3.4.0 (420)', cells: ['420'] },
+      { id: '7c2a1d2f-4d6e', label: '3.3.0 (415)', cells: ['415'], disabledReason: 'Already expired' },
+    ];
+    const out = html(h(SelectTable, { name: 'select', head: ['Build'], rows: labelled, selectable: true }));
+    expect(out).toContain('aria-label="Select 3.4.0 (420)"');
+    expect(out).not.toContain('aria-label="Select 6b1f0c1e-3c5d"');
+    const describedBy = /aria-describedby="([^"]+)"/.exec(out)?.[1];
+    expect(describedBy).toBeTruthy();
+    expect(out).toContain(`<p id="${describedBy}"`);
+  });
+  it('shows the selection the caller owns (controlled)', () => {
+    const out = html(h(SelectTable, { name: 'buildId', head: ['Build'], rows, selectable: true, selected: ['b3'] }));
+    expect(out).toMatch(/<input[^>]*value="b3"[^>]*checked=""|<input[^>]*checked=""[^>]*value="b3"/);
+    expect(out).not.toMatch(/<input[^>]*value="b1"[^>]*checked=""|<input[^>]*checked=""[^>]*value="b1"/);
+  });
   it('renders no checkbox column when not selectable', () => {
     const out = html(h(SelectTable, { name: 'buildId', head: ['Build'], rows, selectable: false }));
     expect(out).not.toContain('type="checkbox"');
@@ -177,6 +216,37 @@ describe('CopyField', () => {
     expect(out).toContain('value="https://testflight.apple.com/join/abc"');
     expect(out).toContain('aria-label="Public link"');
     expect(out).toContain('>Copy<');
+  });
+  describe('copyText', () => {
+    const input = () => {
+      const calls: string[] = [];
+      return { calls, focus: () => void calls.push('focus'), select: () => void calls.push('select') };
+    };
+    it('uses the async clipboard when it is there', async () => {
+      const written: string[] = [];
+      const el = input();
+      const out = await copyText('link', el, { writeText: async (t) => void written.push(t), execCopy: () => false });
+      expect(out).toBe('copied');
+      expect(written).toEqual(['link']);
+      expect(el.calls).toEqual([]);
+    });
+    it('without clipboard access (plain http) selects the input and copies the selection', async () => {
+      const el = input();
+      expect(await copyText('link', el, { writeText: undefined, execCopy: () => true })).toBe('copied');
+      expect(el.calls).toEqual(['focus', 'select']);
+    });
+    it('reports "selected" when nothing could copy, so the user is told to press Ctrl/Cmd+C', async () => {
+      const el = input();
+      const denied = async () => {
+        throw new Error('NotAllowedError');
+      };
+      expect(await copyText('link', el, { writeText: denied, execCopy: () => false })).toBe('selected');
+      expect(el.calls).toEqual(['focus', 'select']);
+      const throws = () => {
+        throw new Error('no execCommand');
+      };
+      expect(await copyText('link', input(), { writeText: undefined, execCopy: throws })).toBe('selected');
+    });
   });
 });
 

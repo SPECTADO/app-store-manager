@@ -4,6 +4,7 @@ import {
   submitBetaReviewAction,
 } from '@/app/(app)/products/[productId]/channels/apple/actions';
 import { ConfirmAction } from '@/components/product/confirm-action';
+import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
 import { ChannelStateBadge } from '@/components/ui/channel-state-badge';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -16,6 +17,8 @@ import type { AppleBetaGroup, AppleBuild } from '@/lib/stores/apple/types';
 export interface GroupBuild {
   build: AppleBuild;
   slot: ChannelSlot;
+  /** shown as "Expired" instead of the slot state */
+  expired?: boolean;
 }
 
 /** The builds of one group with their state in it; Remove, and the review / export compliance steps they offer. */
@@ -44,7 +47,7 @@ export function GroupBuilds({
           </Tr>
         </THead>
         <TBody>
-          {builds.map(({ build: b, slot }) => {
+          {builds.map(({ build: b, slot, expired }) => {
             const allowed = allowedBuildActions(b, group, { groups: [group] });
             const label = `${b.marketingVersion ?? '?'} (${b.number})`;
             return (
@@ -55,8 +58,16 @@ export function GroupBuilds({
                   <RelativeTime value={b.uploadedDate} now={now} />
                 </Td>
                 <Td>
-                  <ChannelStateBadge state={slot.state} title={slot.rawState} />
-                  {slot.hint ? <div className="text-xs text-gray-500">{slot.hint}</div> : null}
+                  {expired ? (
+                    <Badge tone="neutral" title={slot.rawState}>
+                      Expired
+                    </Badge>
+                  ) : (
+                    <>
+                      <ChannelStateBadge state={slot.state} title={slot.rawState} />
+                      {slot.hint ? <div className="text-xs text-gray-500">{slot.hint}</div> : null}
+                    </>
+                  )}
                 </Td>
                 <Td>
                   <div className="flex flex-wrap items-start gap-2">
@@ -80,7 +91,7 @@ export function GroupBuilds({
                         triggerLabel="Submit for beta review"
                         title={`Submit build ${label} for Beta App Review`}
                         confirmLabel="Submit"
-                        fields={{ storeAppId, buildId: b.id }}
+                        fields={{ storeAppId, buildId: b.id, groupId: group.id }}
                       >
                         <p>
                           Sends: submit build <strong>{label}</strong> to Apple for Beta App Review. The precheck runs again when
@@ -99,7 +110,7 @@ export function GroupBuilds({
                             confirmVariant="danger"
                             mode="c2"
                             token={b.number}
-                            fields={{ storeAppId, buildId: b.id, uses: String(uses) }}
+                            fields={{ storeAppId, buildId: b.id, groupId: group.id, uses: String(uses) }}
                           >
                             <p>
                               Legal declaration: this build <strong>{uses ? 'uses' : 'does not use'}</strong> non-exempt

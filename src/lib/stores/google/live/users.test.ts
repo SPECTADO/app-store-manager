@@ -47,6 +47,31 @@ describe('LIVE developer users (design v2-rework §2.4): no edit, no lock', () =
     expect(ff.calls.some((c) => c.path.includes('/edits'))).toBe(false);
   });
 
+  it('uses the email attribute verbatim (a % in an address is not an escape) and decodes only the name tail', async () => {
+    const { store } = setup([
+      {
+        method: 'GET',
+        path: BASE,
+        reply: {
+          json: {
+            users: [
+              { name: `developers/${DEV}/users/ops%25team@corp.example`, email: 'ops%team@corp.example' },
+              { email: 'a%2Bb@x.example' },
+              { name: `developers/${DEV}/users/tail%40x.example` },
+              { name: `developers/${DEV}/users/odd%@x.example` },
+            ],
+          },
+        },
+      },
+    ]);
+    expect((await store.listDeveloperUsers(DEV)).map((u) => u.email)).toEqual([
+      'ops%team@corp.example',
+      'a%2Bb@x.example',
+      'tail@x.example',
+      'odd%@x.example',
+    ]);
+  });
+
   it('stops following pages after the cap', async () => {
     const { ff, store } = setup([
       { method: 'GET', path: BASE, reply: { json: { users: [], nextPageToken: 'again' } }, times: 100 },

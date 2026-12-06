@@ -64,6 +64,8 @@ export type SnapshotRollout =
 export interface SnapshotEntryRefs {
   versionId?: string;
   buildId?: string;
+  /** Apple build entries: the TestFlight group whose page manages the build (absent in older snapshots) */
+  groupId?: string;
   submissionId?: string;
   phasedId?: string;
   track?: string;

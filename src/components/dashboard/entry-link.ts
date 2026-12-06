@@ -4,7 +4,8 @@ const productBase = (productId: string) => `/products/${encodeURIComponent(produ
 
 /**
  * Where an attention entry is resolved, from `entry.refs` (design v2-rework §1.2). Apple: version / submission /
- * phased refs go to the production view, a build ref to the channel list. Google: the production track goes to the
+ * phased refs go to the production view, a build ref to the page of the TestFlight group that holds it (the channel
+ * list when the group is not known). Google: the production track goes to the
  * production view, a testing track to its channel page. Falls back to the product overview.
  */
 export function entryHref(productId: string, store: Store, entry: Pick<SnapshotEntry, 'refs'>): string {
@@ -12,7 +13,7 @@ export function entryHref(productId: string, store: Store, entry: Pick<SnapshotE
   const { refs } = entry;
   if (store === 'apple') {
     if (refs.versionId || refs.submissionId || refs.phasedId) return `${base}/production/apple`;
-    if (refs.buildId) return `${base}/channels/apple#build-${encodeURIComponent(refs.buildId)}`;
+    if (refs.buildId) return refs.groupId ? `${base}/channels/apple/${encodeURIComponent(refs.groupId)}` : `${base}/channels/apple`;
     return base;
   }
   if (refs.track === 'production') return `${base}/production/google`;

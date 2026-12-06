@@ -123,6 +123,9 @@ export function testflightBuildSlot(build: AppleBuild, group: AppleBetaGroup): C
   const base = { version: build.marketingVersion, build: build.number, since: build.uploadedDate, refs: { buildId: build.id } };
   const raw = eff ?? '';
   const of = (state: Tone, hint?: string) => slot(base, { state, rawState: raw, hint });
+  // An expired build can stay assigned to a group. The row rules of §3.1 never see one (they filter `!expired`);
+  // the channel page lists it, labelled "Expired".
+  if (build.expired || eff === 'EXPIRED') return of('needs_action', 'Expired');
   if (build.processingState === 'PROCESSING' || eff === 'PROCESSING') return of('processing');
   if (eff !== null) {
     if (external && EXTERNAL_AVAILABLE.includes(eff)) return of('available');
@@ -280,12 +283,24 @@ export function googleChannels(
   for (const n of names.filter((x) => classifyTrack(x).kind === 'closed').sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }))) {
     rows.push(rowFor(n, 'play_closed', `Closed testing · ${n}`));
   }
-  if (names.includes('beta')) {
-    const used =
-      (state.tracks.find((t) => t.track === 'beta')?.releases.length ?? 0) > 0 || (trackSummaries(state.summaries, 'beta')?.length ?? 0) > 0;
-    if (used) rows.push(rowFor('beta', 'play_open', 'Open testing'));
-  }
+  if (names.includes('beta') && trackInUse(state, 'beta')) rows.push(rowFor('beta', 'play_open', 'Open testing'));
   return rows;
+}
+
+/** Does the track hold a release (in the edit's tracks, or in the release summaries)? */
+export function trackInUse(state: Pick<GoogleAppState, 'tracks' | 'summaries'>, track: string): boolean {
+  return (state.tracks.find((t) => t.track === track)?.releases.length ?? 0) > 0 || (trackSummaries(state.summaries, track)?.length ?? 0) > 0;
+}
+
+export const OPEN_TESTING_UNUSED = 'Open testing holds no release: it is managed here only once it has one (start it in Play Console)';
+
+/**
+ * Function 2: open testing is a channel only while it holds a release. The channel list hides the row; this is the
+ * same rule for the channel page and for sending a build, so the hidden channel is not reachable by its URL.
+ * null = the track is managed.
+ */
+export function unusedOpenTrackRefusal(state: Pick<GoogleAppState, 'tracks' | 'summaries'>, track: string): string | null {
+  return classifyTrack(track).kind === 'open' && !trackInUse(state, track) ? OPEN_TESTING_UNUSED : null;
 }
 
 /** betaReview.state → the external build state it stands for (§3.2). */

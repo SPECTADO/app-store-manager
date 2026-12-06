@@ -30,6 +30,7 @@ import users from '@/lib/stores/__fixtures__/apple/users.json';
 import { StoreError } from '@/lib/stores/errors';
 import { createFakeClock } from '@/test/fake-clock';
 import { type FakeReply, type FakeRoute, createFakeFetch } from '@/test/fake-fetch';
+import { chooseDraft } from '@/lib/stores/apple/submit-plan';
 import { createLiveAppleStore } from './adapter';
 
 const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
@@ -330,17 +331,35 @@ describe('LIVE AppleStore: reads', () => {
       [
         call('GET', `/v1/apps/${APP}/appStoreVersions?${Q_VERSIONS}`, ok(versionsFixture)),
         call('GET', `/v1/apps/${APP}/reviewSubmissions?${Q_OPEN_SUBMISSIONS}&limit[items]=50`, ok(submissionsDraft)),
+        // the draft's items are read again with their version linkage (the open-submissions read has none)
+        call(
+          'GET',
+          '/v1/reviewSubmissions/rs-1/items?include=appStoreVersion',
+          ok({
+            data: [
+              {
+                type: 'reviewSubmissionItems',
+                id: 'rsi-1',
+                attributes: { state: 'READY_FOR_REVIEW' },
+                relationships: { appStoreVersion: { data: { type: 'appStoreVersions', id: 'asv-331' } } },
+              },
+            ],
+            links: { self: 'https://api.appstoreconnect.apple.com/v1/reviewSubmissions/rs-1/items' },
+          }),
+        ),
         call('GET', `/v1/builds?${Q_RELEASE_BUILDS(APP)}`, ok(buildsRelease)),
         call('GET', '/v1/appStoreVersions/asv-331/appStoreVersionLocalizations?limit=200', ok(localizations)),
       ],
       { ordered: false },
     );
     const rc = await store.getReleaseContext(APP);
+    // a draft that holds only this version resumes: its item is a version item, not a foreign one
+    expect(chooseDraft(rc.submissions, 'asv-331')).toEqual({ draft: rc.submissions[0] });
     ff.assertDone();
     expect(ff.calls.at(-1)?.path).toBe('/v1/appStoreVersions/asv-331/appStoreVersionLocalizations');
     expect(rc.versions.map((v) => v.id)).toEqual(['asv-331', 'asv-320', 'asv-314']);
     expect(rc.submissions).toEqual([
-      { id: 'rs-1', state: 'READY_FOR_REVIEW', versionId: 'asv-331', items: [{ id: 'rsi-1', state: 'READY_FOR_REVIEW', versionId: null }] },
+      { id: 'rs-1', state: 'READY_FOR_REVIEW', versionId: 'asv-331', items: [{ id: 'rsi-1', state: 'READY_FOR_REVIEW', versionId: 'asv-331' }] },
     ]);
     expect(rc.localizations).toEqual([
       { id: 'loc-en', locale: 'en-US', whatsNew: 'Bug fixes' },

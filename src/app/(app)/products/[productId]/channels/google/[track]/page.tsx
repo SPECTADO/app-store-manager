@@ -89,6 +89,8 @@ export default async function PlayChannelPage({
     } catch (e) {
       reviewError = errorText(e);
     }
+  } else if (sp.promote === '1') {
+    reviewError = 'Select a build or enter a versionCode, then choose Review.';
   }
 
   return (

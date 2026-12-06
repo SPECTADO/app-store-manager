@@ -243,6 +243,28 @@ describe('Google mutations', () => {
     await expect(invitePlayUser(admin, noId.id, { email: 'a@x.example', permissions: [], grants: [] })).rejects.toThrow('Developer ID');
   });
 
+  it('audits a missing Developer ID, a wrong store and a missing account as refusals, after the admin check', async () => {
+    const noId = addAccount('google', null, 'g4');
+    const calls: [string, (actor: Actor, accountId: string) => Promise<void>][] = [
+      ['google.user.invite', (a, id) => invitePlayUser(a, id, { email: 'a@x.example', permissions: [], grants: [] })],
+      ['google.user.update', (a, id) => updatePlayUser(a, id, 'tess@acme.example', [])],
+      ['google.user.remove', (a, id) => removePlayUser(a, id, 'tess@acme.example', 'tess@acme.example')],
+      ['google.grant.set', (a, id) => setPlayGrant(a, id, 'tess@acme.example', { packageName: FIXTURE_IDS.google.tickets, appLevelPermissions: null })],
+    ];
+    for (const [action, call] of calls) {
+      const before = audit().length;
+      await expect(call(admin, noId.id)).rejects.toThrow('Enter the Developer ID on the account page first');
+      await expect(call(member, noId.id)).rejects.toThrow('Administrators only');
+      await expect(call(admin, apple.id)).rejects.toThrow('This is not a google account');
+      await expect(call(admin, 'missing')).rejects.toThrow('Store account not found');
+      const added = audit().filter((r) => r.action === action);
+      expect(audit().length - before).toBe(4);
+      expect(added).toHaveLength(4);
+      expect(added.every((r) => r.outcome === 'error' && r.errorKind === 'guard')).toBe(true);
+      expect(added.map((r) => r.errorMessage)).toContain('Enter the Developer ID on the account page first');
+    }
+  });
+
   it('updates permissions with from/to and preserves values already held', async () => {
     await updatePlayUser(admin, google.id, 'tess@acme.example', ['CAN_VIEW_APP_QUALITY_GLOBAL', 'CAN_REPLY_TO_REVIEWS_GLOBAL']);
     expect(developerUser('tess@acme.example')?.developerAccountPermissions).toEqual(['CAN_VIEW_APP_QUALITY_GLOBAL', 'CAN_REPLY_TO_REVIEWS_GLOBAL']);

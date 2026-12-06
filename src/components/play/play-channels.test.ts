@@ -57,6 +57,11 @@ describe('PromoteForm', () => {
     expect(out).toContain('Send a build to alpha');
     expect(out).not.toContain('name="track"');
   });
+  it('keeps a manually typed versionCode after Review', () => {
+    const ctx = { packageName: 'com.acme', languages: [], targets: ['alpha'], candidates: [] };
+    const out = html(h(PromoteForm, { productId: 'p1', track: 'alpha', ctx, values: { manualVersionCode: '345', notes: 'n' } }));
+    expect(out).toMatch(/<input[^>]*name="manualVersionCode"[^>]*value="345"/);
+  });
 });
 
 describe('channel cards', () => {

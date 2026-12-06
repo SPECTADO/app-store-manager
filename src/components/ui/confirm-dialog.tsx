@@ -1,9 +1,12 @@
 'use client';
 
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import type { ActionResult } from '@/lib/actions/result';
 import { Button, type ButtonVariant } from './button';
 import { Dialog } from './dialog';
+import { FormMessage } from './form-message';
 import { Input } from './input';
+import { keepFormOnSubmit } from './keep-form';
 import { SubmitButton } from './submit-button';
 
 export interface ConfirmDialogProps {
@@ -27,6 +30,14 @@ export interface ConfirmDialogProps {
   token?: string;
   /** Blocks the confirm button, e.g. while precheck blockers exist. */
   blocked?: boolean;
+  /**
+   * Form mode, for a dialog that carries real inputs: pass the action's result (useActionState). The dialog then
+   * stays open until the result is ok, keeps everything that was typed when the action fails, and shows the error
+   * inside. Without it the dialog closes on submit and the caller shows the result next to the trigger.
+   */
+  result?: ActionResult;
+  /** Form mode: the pending flag of useActionState (the form status is not set there). */
+  pending?: boolean;
 }
 
 /**
@@ -47,8 +58,23 @@ export function ConfirmDialog({
   mode = 'c1',
   token,
   blocked,
+  result,
+  pending,
 }: ConfirmDialogProps) {
   const [typed, setTyped] = useState('');
+  const confirmId = useId();
+  const formRef = useRef<HTMLFormElement>(null);
+  const formMode = result !== undefined;
+  // Form mode: each ok result bumps `done`, which closes the dialog and remounts the inputs with their defaults.
+  const [seen, setSeen] = useState(result);
+  const [done, setDone] = useState(0);
+  if (seen !== result) {
+    setSeen(result);
+    if (result?.ok) setDone(done + 1);
+  }
+  useEffect(() => {
+    if (done > 0) formRef.current?.closest('dialog')?.close();
+  }, [done]);
   const needsToken = mode === 'c2';
   const tokenOk = !needsToken || (token !== undefined && token.length > 0 && typed === token);
   return (
@@ -61,24 +87,31 @@ export function ConfirmDialog({
       onClose={() => setTyped('')}
     >
       <form
+        ref={formRef}
         action={action}
         className="space-y-4"
-        onSubmit={(e) => {
-          // FormData is read after this handler; closing only hides the dialog, the inputs stay in the DOM.
-          e.currentTarget.closest('dialog')?.close();
-        }}
+        onSubmit={
+          formMode
+            ? keepFormOnSubmit(action)
+            : (e) => {
+                // FormData is read after this handler; closing only hides the dialog, the inputs stay in the DOM.
+                e.currentTarget.closest('dialog')?.close();
+              }
+        }
       >
         {Object.entries(fields ?? {}).map(([name, value]) => (
           <input key={name} type="hidden" name={name} value={value} />
         ))}
-        <div className="space-y-2 text-sm text-gray-800">{children}</div>
+        <div key={done} className="space-y-2 text-sm text-gray-800">
+          {children}
+        </div>
         {needsToken ? (
           <div className="space-y-1">
-            <label htmlFor={`confirm-${token ?? ''}`} className="block text-sm font-medium">
+            <label htmlFor={confirmId} className="block text-sm font-medium">
               Type <code className="rounded bg-gray-100 px-1 py-0.5 font-mono text-xs">{token}</code> to confirm
             </label>
             <Input
-              id={`confirm-${token ?? ''}`}
+              id={confirmId}
               name="confirm"
               value={typed}
               onChange={(e) => setTyped(e.target.value)}
@@ -88,6 +121,7 @@ export function ConfirmDialog({
             />
           </div>
         ) : null}
+        {result && !result.ok ? <FormMessage result={result} /> : null}
         <div className="flex justify-end gap-2">
           <Button
             variant="secondary"
@@ -95,7 +129,7 @@ export function ConfirmDialog({
           >
             Cancel
           </Button>
-          <SubmitButton variant={confirmVariant} disabled={blocked || !tokenOk}>
+          <SubmitButton variant={confirmVariant} disabled={blocked || !tokenOk} pending={pending}>
             {confirmLabel}
           </SubmitButton>
         </div>

@@ -11,6 +11,10 @@ import { ActionDialog } from '@/components/release/action-dialog';
 import { PHASED_SCHEDULE_TEXT } from '@/components/release/phased';
 import type { AppleProductionView } from '@/lib/services/apple-release';
 
+/** The cap of getReleaseContext (design v2-rework §2.3): said on the page, so an older build is not silently missing. */
+export const RELEASE_BUILDS_NOTE =
+  'The newest 50 uploads are listed, in every state. An older build cannot be sent from here: submit it in App Store Connect.';
+
 /**
  * The one-step send (design v2-rework §4.3): pick a build, the version is the build's marketing version (read-only),
  * What's New, release type, phased. One C1 dialog lists the planned steps; the service re-plans on fresh state.
@@ -72,6 +76,7 @@ export function AppleSendForm({ view }: { view: AppleProductionView }) {
             </TBody>
           </Table>
         )}
+        <p className="text-xs text-gray-500">{RELEASE_BUILDS_NOTE}</p>
         <p className="text-sm text-gray-700">
           Version (the build&apos;s marketing version, read-only):{' '}
           <strong>{build?.marketingVersion ?? 'no build picked'}</strong>

@@ -1,7 +1,14 @@
 import { eq } from 'drizzle-orm';
 import { snapshots } from '@/db/schema';
 import { GuardError } from '@/lib/actions/result';
-import { type AppleBuildRow, type PlayBuildRow, appleBuildRows, playBuildRows, protectedBuilds } from '@/lib/domain/build-usage';
+import {
+  type AppleBuildRow,
+  EXPIRE_MAX_BUILDS,
+  type PlayBuildRow,
+  appleBuildRows,
+  playBuildRows,
+  protectedBuilds,
+} from '@/lib/domain/build-usage';
 import { db } from '@/lib/db';
 import type { Actor } from '@/lib/domain/types';
 import type { AppleStore } from '@/lib/stores/apple/interface';
@@ -14,7 +21,7 @@ import { type BatchItemResult, type LoadedStoreApp, assertAdmin, loadStoreApp, r
  * the rows the same way: what the page marks as protected is what the guard refuses.
  */
 
-export const EXPIRE_MAX_BUILDS = 50;
+export { EXPIRE_MAX_BUILDS };
 
 function appleStoreOf(loaded: LoadedStoreApp): AppleStore {
   if (loaded.app.store !== 'apple') throw new GuardError('This is not an Apple app');

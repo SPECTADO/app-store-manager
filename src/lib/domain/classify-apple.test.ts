@@ -161,6 +161,15 @@ describe('classifyApple §3.3 TestFlight builds', () => {
   const only = (builds: AppleBuild[], gs = groups) =>
     appleBuildEntries(builds, gs).map((e) => ({ bucket: e.bucket, key: e.key, raw: e.rawState, hint: e.hint, channel: e.channel }));
 
+  it('carries the group that manages the build in the refs (the attention chip links to its page)', () => {
+    const refs = (builds: AppleBuild[]) => appleBuildEntries(builds, groups).map((e) => e.refs);
+    // external first: Beta App Review lives there
+    expect(refs([b(1, { groupIds: ['int', 'ext'], externalState: 'BETA_REJECTED' })])).toEqual([{ buildId: 'b1', groupId: 'ext' }]);
+    expect(refs([b(2, { groupIds: ['int'], internalState: 'MISSING_EXPORT_COMPLIANCE' })])).toEqual([{ buildId: 'b2', groupId: 'int' }]);
+    // in no group: no group id, the link falls back to the channel list
+    expect(refs([b(3, { internalState: 'PROCESSING_EXCEPTION' })])).toEqual([{ buildId: 'b3' }]);
+  });
+
   it.each(['IN_BETA_TESTING', 'READY_FOR_BETA_TESTING', 'BETA_APPROVED'])('public_testing: external group ∧ %s', (state) => {
     expect(only([b(1, { groupIds: ['ext', 'ext2'], externalState: state })])).toEqual([
       { bucket: 'public_testing', key: 'build:b1', raw: state, hint: undefined, channel: 'Public, Friends' },

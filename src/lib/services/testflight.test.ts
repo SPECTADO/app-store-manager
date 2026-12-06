@@ -154,9 +154,9 @@ describe('allowedBuildActions is enforced server-side and audited', () => {
     expect(last()?.params).toMatchObject({ usesNonExemptEncryption: false });
   });
 
-  it('gives the encryption C2 token from the snapshot build number', () => {
-    expect(encryptionConfirmToken(app.id, 'b-t-420')).toBe('420');
-    expect(encryptionConfirmToken(app.id, 'nope')).toBeNull();
+  it('gives the encryption C2 token from the snapshot build number', async () => {
+    expect(await encryptionConfirmToken(app.id, 'b-t-420')).toBe('420');
+    expect(await encryptionConfirmToken(app.id, 'nope')).toBeNull();
   });
 });
 
@@ -241,7 +241,7 @@ describe('testers', () => {
   it('lists testers on demand for a known group only and removes from the group', async () => {
     expect((await listGroupTesters(app.id, PUBLIC)).map((t) => t.email)).toContain('alice@example.com');
     await expect(listGroupTesters(app.id, 'other-group')).rejects.toBeInstanceOf(GuardError);
-    await removeTester(actor, { storeAppId: app.id, groupId: PUBLIC, testerId: 'bt-1', email: 'alice@example.com' });
+    await removeTester(actor, { storeAppId: app.id, groupId: PUBLIC, testerId: 'bt-1' });
     expect(world().testers[PUBLIC]?.some((t) => t.id === 'bt-1')).toBe(false);
     expect(last()).toMatchObject({ action: 'apple.tf.tester_remove', outcome: 'ok' });
     expect(rows().every((r) => r.storeAppId === app.id)).toBe(true);
@@ -460,5 +460,119 @@ describe('setPublicLink', () => {
     await expect(setPublicLink(actor, { storeAppId: app.id, groupId: 'nope', patch: { enabled: true } })).rejects.toBeInstanceOf(GuardError);
     expect(update).not.toHaveBeenCalled();
     expect(last()).toMatchObject({ outcome: 'error', errorKind: 'guard' });
+  });
+});
+
+describe('builds outside the sync read window (the channel page lists them from listBuilds)', () => {
+  /** 60 newer usable builds: the fixture builds fall out of the first 50 that readAppState returns */
+  const flood = () => {
+    for (let i = 0; i < 60; i++) {
+      world().builds.push({
+        ...aBuild({ id: `b-new-${i}`, number: String(9000 + i), marketingVersion: '9.0.0', externalState: 'IN_BETA_TESTING' }),
+        uploadedDate: new Date(Date.UTC(2031, 0, 1, 0, i)).toISOString(),
+      });
+    }
+  };
+
+  it('removes an older build of the group', async () => {
+    flood();
+    await removeBuildFromGroup(actor, { storeAppId: app.id, buildId: 'b-t-415', groupId: QA });
+    expect(buildOf('b-t-415').groupIds).not.toContain(QA);
+    expect(last()).toMatchObject({ action: 'apple.tf.build_remove', outcome: 'ok' });
+  });
+
+  it('removes an expired build that is still in the group', async () => {
+    const b = buildOf('b-t-415');
+    b.expired = true;
+    b.internalState = 'EXPIRED';
+    b.externalState = 'EXPIRED';
+    await removeBuildFromGroup(actor, { storeAppId: app.id, buildId: 'b-t-415', groupId: QA });
+    expect(buildOf('b-t-415').groupIds).not.toContain(QA);
+  });
+
+  it('submits an older build of an external group for beta review (resume after a failed submit)', async () => {
+    await addBuildToGroup(actor, { storeAppId: app.id, buildId: 'b-t-420', groupId: PUBLIC });
+    flood();
+    await submitBetaReview(actor, { storeAppId: app.id, buildId: 'b-t-420', groupId: PUBLIC });
+    expect(buildOf('b-t-420').externalState).toBe('WAITING_FOR_BETA_REVIEW');
+    expect(last()).toMatchObject({ action: 'apple.tf.beta_review_submit', outcome: 'ok' });
+  });
+
+  it('declares export compliance for a build that is not in the snapshot, with its build number as the token', async () => {
+    flood();
+    await refreshApp(app.id, 'schedule'); // the snapshot now holds only the 50 newest builds
+    const b = buildOf('b-t-420');
+    b.internalState = 'MISSING_EXPORT_COMPLIANCE';
+    b.usesNonExemptEncryption = null;
+    expect(await encryptionConfirmToken(app.id, 'b-t-420')).toBe('420');
+    await declareEncryption(actor, { storeAppId: app.id, buildId: 'b-t-420', usesNonExemptEncryption: true });
+    expect(buildOf('b-t-420').usesNonExemptEncryption).toBe(true);
+    expect(last()?.params).toMatchObject({ buildNumber: '420' });
+  });
+});
+
+describe('getAppleChannel: expired builds', () => {
+  it('marks an expired build of the group as expired instead of an unknown state', async () => {
+    const b = buildOf('b-t-415');
+    b.expired = true;
+    b.internalState = 'EXPIRED';
+    b.externalState = 'EXPIRED';
+    const view = await getAppleChannel(app.id, PUBLIC);
+    const row = view.builds.find((x) => x.build.id === 'b-t-415');
+    expect(row?.expired).toBe(true);
+    expect(row?.slot.hint ?? '').not.toMatch(/Unknown state/);
+    expect(getAppleChannelList(app.id).rows.length).toBeGreaterThan(0);
+  });
+});
+
+describe('beta review submissions through sendBuildToGroup count towards the daily warning', () => {
+  it('counts a send that submitted, not a send that only added or whose submit failed', async () => {
+    const clock = createFakeClock();
+    const at = new Date(clock.now() - 60_000);
+    const row = (params: Record<string, unknown>, progress: Record<string, unknown>, outcome: 'ok' | 'error' = 'ok') => ({
+      at,
+      userEmail: 'x',
+      action: 'apple.tf.build_add' as const,
+      storeAppId: app.id,
+      target: 't',
+      outcome,
+      params,
+      progress,
+    });
+    const both = ['addBuildToGroup', 'submitBetaReview'];
+    database
+      .insert(auditLog)
+      .values([
+        ...Array.from({ length: BETA_SUBMISSIONS_PER_DAY - 1 }, () => row({ betaReview: 'submitted' }, { planned: both, done: both })),
+        // the submit went through, a later failure does not matter; counted
+        row({ betaReview: 'submitted' }, { planned: ['submitBetaReview'], done: ['submitBetaReview'] }),
+        // not counted: internal group, and a submit that failed
+        row({ betaReview: 'not_needed' }, { planned: ['addBuildToGroup'], done: ['addBuildToGroup'] }),
+        row({ betaReview: 'submitted' }, { planned: both, done: ['addBuildToGroup'], failedStep: 'submitBetaReview' }, 'error'),
+      ])
+      .run();
+    const info = await betaReviewInfo(app.id, 'b-t-420', clock.now);
+    expect(info.warnings.join(' ')).toMatch(/6 beta review submissions/);
+  });
+});
+
+describe('removeTester audit target', () => {
+  it('names the tester from the fresh store read, never from the caller', async () => {
+    await removeTester(actor, { storeAppId: app.id, groupId: PUBLIC, testerId: 'bt-1' });
+    expect(last()?.target).toMatch(/✕ alice@example\.com$/);
+  });
+
+  it('falls back to the tester id for a tester without an email (joined by public link)', async () => {
+    world().testers[PUBLIC]?.push({ id: 'bt-link', email: null, firstName: null, lastName: null, inviteType: 'PUBLIC_LINK', state: null });
+    await removeTester(actor, { storeAppId: app.id, groupId: PUBLIC, testerId: 'bt-link' });
+    expect(last()).toMatchObject({ outcome: 'ok' });
+    expect(last()?.target).toMatch(/✕ bt-link$/);
+  });
+
+  it('refuses a tester that is not in the group, without a store write', async () => {
+    const spy = vi.spyOn(registry.apple(account), 'removeTester');
+    await expect(removeTester(actor, { storeAppId: app.id, groupId: PUBLIC, testerId: 'nobody' })).rejects.toThrow(/not in this group/);
+    expect(spy).not.toHaveBeenCalled();
+    expect(last()).toMatchObject({ action: 'apple.tf.tester_remove', outcome: 'error', errorKind: 'guard' });
   });
 });

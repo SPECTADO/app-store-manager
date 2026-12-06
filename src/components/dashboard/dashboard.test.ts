@@ -19,11 +19,13 @@ const entry = (over: Partial<SnapshotEntry>): SnapshotEntry => ({
 });
 
 describe('entryHref (attention chips deep-link via refs)', () => {
-  it('sends Apple version, submission and phased refs to the production view and builds to the channel list', () => {
+  it('sends Apple version, submission and phased refs to the production view and builds to the page of their group', () => {
     expect(entryHref('p1', 'apple', entry({ refs: { versionId: 'v' } }))).toBe('/products/p1/production/apple');
     expect(entryHref('p1', 'apple', entry({ refs: { submissionId: 's' } }))).toBe('/products/p1/production/apple');
     expect(entryHref('p1', 'apple', entry({ refs: { phasedId: 'x' } }))).toBe('/products/p1/production/apple');
-    expect(entryHref('p1', 'apple', entry({ refs: { buildId: 'b 1' } }))).toBe('/products/p1/channels/apple#build-b%201');
+    expect(entryHref('p1', 'apple', entry({ refs: { buildId: 'b 1', groupId: 'g 1' } }))).toBe('/products/p1/channels/apple/g%201');
+    // no group known (older snapshot): the channel list, without a fragment no page renders
+    expect(entryHref('p1', 'apple', entry({ refs: { buildId: 'b 1' } }))).toBe('/products/p1/channels/apple');
     expect(entryHref('p1', 'apple', entry({ refs: {} }))).toBe('/products/p1');
   });
 

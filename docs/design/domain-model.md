@@ -341,7 +341,8 @@ and `quiet` ("Draft").
 
 TestFlight build in a group: external groups read `externalState`, internal groups `internalState`. For an
 external group whose `externalState` is null or READY_FOR_BETA_SUBMISSION, `betaReview.state` decides
-(`effectiveExternalState`). First match: PROCESSING `processing`; IN_BETA_TESTING, READY_FOR_BETA_TESTING (and
+(`effectiveExternalState`). First match: an expired build `needs_action` "Expired" (only the group page lists
+one, with the badge "Expired"; the rows filter expired builds out); PROCESSING `processing`; IN_BETA_TESTING, READY_FOR_BETA_TESTING (and
 BETA_APPROVED external) `available`; WAITING_FOR_BETA_REVIEW `waiting_for_review`; IN_BETA_REVIEW and
 IN_EXPORT_COMPLIANCE_REVIEW `in_review`; BETA_REJECTED `rejected`; READY_FOR_BETA_SUBMISSION,
 MISSING_EXPORT_COMPLIANCE, PROCESSING_EXCEPTION and a null state `needs_action` with a hint.

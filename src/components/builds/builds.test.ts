@@ -43,6 +43,13 @@ describe('AppleBuilds', () => {
     expect(out).toContain('Expire builds');
   });
 
+  it('names the 50-build limit and labels the checkboxes by build, not by store id', () => {
+    const out = render(true);
+    expect(out).toContain('At most 50 builds can be expired in one run');
+    expect(out).toContain('aria-label="Select 1.0.0 (10)"');
+    expect(out).not.toContain('aria-label="Select b-free"');
+  });
+
   it('a member sees the table without checkboxes or the bulk button', () => {
     const out = render(false);
     expect(out).not.toContain('name="select"');

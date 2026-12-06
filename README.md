@@ -24,6 +24,15 @@ API limits (the stores decide these, not this tool):
   admin in this tool (it is never derived).
 - **Play has no upload date.** The Play builds page shows version code, type and tracks, without a date.
 
+Limits of this tool (not of the stores):
+
+- **Apple production offers the newest 50 uploads**, the "Send a build" picker of a TestFlight group the newest
+  200. Both pages say so. An older build is sent in App Store Connect; builds already in a group can be removed,
+  submitted for beta review and given an export compliance answer whatever their age.
+- **One expire run takes at most 50 builds.**
+- **Open testing (Play) is managed only while it holds a release.** The first release of an open track is made
+  in Play Console.
+
 - One Next.js 16 process (App Router, server actions) with SQLite on a volume, in one Docker image.
 - Store secrets are AES-256-GCM encrypted with a master key from the environment and are write-only.
 - A background sync refreshes every linked app every 10 minutes; pages read the cached snapshots.

@@ -284,6 +284,26 @@ export function createLiveAppleStore(opts: LiveAppleOptions): AppleStore {
     return publicDone && privateDone;
   }
 
+  /**
+   * The open-submissions read carries no item → version linkage (Apple sends it only with `include=appStoreVersion`
+   * on the items). `chooseDraft` needs it, so the items of every non-empty READY_FOR_REVIEW draft are read again
+   * with it: a null versionId then means a non-version item, not "unknown".
+   */
+  const withItemLinkage = (op: string, open: AppleSubmission[]): Promise<AppleSubmission[]> =>
+    Promise.all(
+      open.map(async (s) =>
+        s.state !== 'READY_FOR_REVIEW' || s.items.length === 0
+          ? s
+          : {
+              ...s,
+              items: normalizeItems(
+                await client.getAll(op, `/v1/reviewSubmissions/${seg(s.id)}/items`, 'include=appStoreVersion'),
+                op,
+              ),
+            },
+      ),
+    );
+
   const store: AppleStore = {
     ...createAppleStatsMethods(client, { fetch: opts.fetch, now: opts.now, sleep: opts.sleep, random: opts.random }),
     ...createAppleBuildMethods(client),
@@ -324,9 +344,13 @@ export function createLiveAppleStore(opts: LiveAppleOptions): AppleStore {
 
     async getReleaseContext(appId) {
       const op = 'getReleaseContext';
-      const [versions, submissionsDoc, buildsDoc] = await Promise.all([
+      const [versions, submissions, buildsDoc] = await Promise.all([
         readVersions(op, appId),
-        client.getAll(op, `/v1/apps/${seg(appId)}/reviewSubmissions`, `${OPEN_SUBMISSIONS_QUERY}&limit[items]=50`),
+        // the service runs `chooseDraft` on these before any write (the resume of a failed send), so the drafts
+        // carry the same item linkage as in submitForReview
+        client
+          .getAll(op, `/v1/apps/${seg(appId)}/reviewSubmissions`, `${OPEN_SUBMISSIONS_QUERY}&limit[items]=50`)
+          .then((doc) => withItemLinkage(op, normalizeSubmissions(doc, op))),
         client.get(op, '/v1/builds', releaseBuildsQuery(appId)),
       ]);
       const editable = pendingVersion(versions);
@@ -338,7 +362,7 @@ export function createLiveAppleStore(opts: LiveAppleOptions): AppleStore {
         : [];
       return {
         versions,
-        submissions: normalizeSubmissions(submissionsDoc, op),
+        submissions,
         localizations,
         builds: normalizeBuilds(buildsDoc, op),
         hasLiveHistory: versions.some((v) => LIVE_HISTORY_STATES.includes(v.state)),
@@ -571,22 +595,11 @@ export function createLiveAppleStore(opts: LiveAppleOptions): AppleStore {
       const refusal = submitRefusal(open);
       if (refusal) throw conflict(op, refusal);
 
-      // The re-read may not carry each item's version linkage: read the items of every non-empty draft with it,
+      // The re-read does not carry each item's version linkage: read the items of every non-empty draft with it,
       // so a draft holding non-version items (submitted along with the version) is never reused.
-      const drafts = await Promise.all(
-        open
-          .filter((s) => s.state === 'READY_FOR_REVIEW')
-          .map(async (s) =>
-            s.items.length === 0
-              ? s
-              : {
-                  ...s,
-                  items: normalizeItems(
-                    await client.getAll(op, `/v1/reviewSubmissions/${seg(s.id)}/items`, 'include=appStoreVersion'),
-                    op,
-                  ),
-                },
-          ),
+      const drafts = await withItemLinkage(
+        op,
+        open.filter((s) => s.state === 'READY_FOR_REVIEW'),
       );
       const choice = chooseDraft(drafts, versionId);
       if ('refusal' in choice) throw conflict(op, choice.refusal);

@@ -160,7 +160,22 @@ function groupNames(groups: readonly AppleBetaGroup[]): string {
   return groups.map((g) => (g.hasAccessToAllBuilds ? `${g.name} (all builds)` : g.name)).join(', ');
 }
 
-function buildEntry(b: AppleBuild, bucket: Bucket, rawState: string, extra: Partial<SnapshotEntry> = {}): SnapshotEntry {
+/**
+ * The group whose channel page manages the build (the attention chip links there): an external group that holds
+ * it first (Beta App Review and the public audience live there), else an internal one. Undefined = in no group.
+ */
+function managingGroupId(b: AppleBuild, groups: readonly AppleBetaGroup[]): string | undefined {
+  return (externalGroupsOf(b, groups)[0] ?? internalGroupsOf(b, groups)[0])?.id;
+}
+
+function buildEntry(
+  b: AppleBuild,
+  bucket: Bucket,
+  rawState: string,
+  extra: Partial<SnapshotEntry> & { group?: AppleBetaGroup | undefined; groups?: readonly AppleBetaGroup[] } = {},
+): SnapshotEntry {
+  const { group, groups, ...rest } = extra;
+  const groupId = group?.id ?? (groups ? managingGroupId(b, groups) : undefined);
   return {
     bucket,
     key: `build:${b.id}`,
@@ -169,8 +184,8 @@ function buildEntry(b: AppleBuild, bucket: Bucket, rawState: string, extra: Part
     build: b.number,
     rawState,
     since: b.uploadedDate,
-    refs: { buildId: b.id },
-    ...extra,
+    refs: groupId ? { buildId: b.id, groupId } : { buildId: b.id },
+    ...rest,
   };
 }
 
@@ -187,14 +202,19 @@ export function appleBuildEntries(builds: readonly AppleBuild[], groups: readonl
     (b) => externalGroupsOf(b, groups).length > 0 && b.externalState !== null && PUBLIC_EXTERNAL_STATES.includes(b.externalState),
   );
   if (pub) {
-    out.push(buildEntry(pub, 'public_testing', pub.externalState ?? '', { channel: groupNames(externalGroupsOf(pub, groups)) }));
+    out.push(buildEntry(pub, 'public_testing', pub.externalState ?? '', { channel: groupNames(externalGroupsOf(pub, groups)), groups }));
   }
 
   const priv = list.find(
     (b) => internalGroupsOf(b, groups).length > 0 && b.internalState !== null && PRIVATE_INTERNAL_STATES.includes(b.internalState),
   );
   if (priv) {
-    out.push(buildEntry(priv, 'private_testing', priv.internalState ?? '', { channel: groupNames(internalGroupsOf(priv, groups)) }));
+    out.push(
+      buildEntry(priv, 'private_testing', priv.internalState ?? '', {
+        channel: groupNames(internalGroupsOf(priv, groups)),
+        group: internalGroupsOf(priv, groups)[0],
+      }),
+    );
   }
 
   const review = list.find(
@@ -208,7 +228,11 @@ export function appleBuildEntries(builds: readonly AppleBuild[], groups: readonl
         ? review.externalState
         : (review.betaReview?.state ?? '');
     out.push(
-      buildEntry(review, 'pending_review', raw, { hint: 'Beta App Review', since: review.betaReview?.submittedDate ?? review.uploadedDate }),
+      buildEntry(review, 'pending_review', raw, {
+        hint: 'Beta App Review',
+        since: review.betaReview?.submittedDate ?? review.uploadedDate,
+        groups,
+      }),
     );
   }
 
@@ -219,12 +243,13 @@ export function appleBuildEntries(builds: readonly AppleBuild[], groups: readonl
       buildEntry(rejected, 'rejected', raw, {
         hint: 'Beta App Review rejected',
         since: rejected.betaReview?.submittedDate ?? rejected.uploadedDate,
+        groups,
       }),
     );
   }
 
   const mec = list.find((b) => eitherState(b, 'MISSING_EXPORT_COMPLIANCE'));
-  if (mec) out.push(buildEntry(mec, 'needs_action', 'MISSING_EXPORT_COMPLIANCE', { hint: 'Missing export compliance' }));
+  if (mec) out.push(buildEntry(mec, 'needs_action', 'MISSING_EXPORT_COMPLIANCE', { hint: 'Missing export compliance', groups }));
 
   const ready = list.find((b) => externalGroupsOf(b, groups).length > 0 && b.externalState === 'READY_FOR_BETA_SUBMISSION');
   if (ready && newerThan(ready, pub)) {
@@ -232,16 +257,17 @@ export function appleBuildEntries(builds: readonly AppleBuild[], groups: readonl
       buildEntry(ready, 'needs_action', 'READY_FOR_BETA_SUBMISSION', {
         hint: 'Ready to submit for beta review',
         channel: groupNames(externalGroupsOf(ready, groups)),
+        groups,
       }),
     );
   }
 
   const exception = list.find((b) => eitherState(b, 'PROCESSING_EXCEPTION'));
-  if (exception) out.push(buildEntry(exception, 'needs_action', 'PROCESSING_EXCEPTION', { hint: 'Processing exception' }));
+  if (exception) out.push(buildEntry(exception, 'needs_action', 'PROCESSING_EXCEPTION', { hint: 'Processing exception', groups }));
 
   const exportReview = list.find((b) => eitherState(b, 'IN_EXPORT_COMPLIANCE_REVIEW'));
   if (exportReview) {
-    out.push(buildEntry(exportReview, 'pending_review', 'IN_EXPORT_COMPLIANCE_REVIEW', { hint: 'Export compliance review' }));
+    out.push(buildEntry(exportReview, 'pending_review', 'IN_EXPORT_COMPLIANCE_REVIEW', { hint: 'Export compliance review', groups }));
   }
   return out;
 }

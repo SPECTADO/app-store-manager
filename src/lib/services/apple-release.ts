@@ -721,7 +721,7 @@ function prepareAppleSend(context: AppleReleaseContext, input: AppleSendInput): 
   if (stageRefusal) throw new GuardError(stageRefusal);
 
   const build = context.builds.find((b) => b.id === input.buildId);
-  if (!build) throw new GuardError('The selected build was not found in the store: reload the page');
+  if (!build) throw new GuardError('The selected build was not found among the newest 50 uploads of the store: reload the page');
   const ineligible = appleSendEligibility(build, context.versions);
   if (ineligible) throw new GuardError(`This build cannot be sent: ${ineligible.text}`);
   // appleSendEligibility guarantees a marketing version

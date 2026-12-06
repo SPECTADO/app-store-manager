@@ -102,11 +102,8 @@ export default async function AppleChannelPage({ params }: { params: Promise<{ p
               options={optionsOf(view)}
             />
             <p className="text-xs text-gray-500">
-              The newest 200 builds. Older builds: use the{' '}
-              <Link href={`/products/${product.id}/builds/apple`} className="text-blue-700 underline">
-                Builds page
-              </Link>
-              .
+              The newest 200 uploads are listed. An older build cannot be sent from here: add it to the group in App Store
+              Connect.
             </p>
           </CardBody>
         </Card>

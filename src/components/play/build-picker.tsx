@@ -19,6 +19,8 @@ export interface BuildPickerProps {
   name?: string;
   manualName?: string;
   defaultValue?: string;
+  /** the typed versionCode to show again (a GET form reloads the page with it in the query string) */
+  manualDefaultValue?: string;
   /** allow typing a versionCode that is not in the list (validated server-side against bundles) */
   allowManual?: boolean;
   error?: string[];
@@ -39,6 +41,7 @@ export function BuildPicker({
   name = 'versionCode',
   manualName = 'manualVersionCode',
   defaultValue,
+  manualDefaultValue,
   allowManual = true,
   error,
 }: BuildPickerProps) {
@@ -60,7 +63,7 @@ export function BuildPicker({
           label="Or enter a versionCode"
           hint="Used only when no build is selected above."
         >
-          <Input id={`${manualName}-input`} name={manualName} inputMode="numeric" pattern="[0-9]*" />
+          <Input id={`${manualName}-input`} name={manualName} inputMode="numeric" pattern="[0-9]*" defaultValue={manualDefaultValue ?? ''} />
         </Field>
       ) : null}
     </div>

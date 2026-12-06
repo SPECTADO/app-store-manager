@@ -80,7 +80,7 @@ function Outcome({ result }: { result: Parameters<typeof FormMessage>[0]['result
 }
 
 export function InviteAppleUserDialog({ accountId, apps }: { accountId: string; apps: AppleAppSummary[] }) {
-  const [result, action] = useActionState(inviteAppleUserAction, idleResult);
+  const [result, action, pending] = useActionState(inviteAppleUserAction, idleResult);
   return (
     <div className="space-y-2">
       <ConfirmDialog
@@ -90,6 +90,8 @@ export function InviteAppleUserDialog({ accountId, apps }: { accountId: string; 
         title="Invite a team member"
         confirmLabel="Send invitation"
         fields={{ accountId }}
+        result={result}
+        pending={pending}
       >
         <Field htmlFor="invite-email" label="Email" error={result.ok ? undefined : result.error.fieldErrors?.email}>
           <Input id="invite-email" name="email" type="email" required autoComplete="off" />
@@ -111,7 +113,7 @@ export function InviteAppleUserDialog({ accountId, apps }: { accountId: string; 
 }
 
 export function EditAppleUserDialog({ accountId, user, apps }: { accountId: string; user: AppleTeamUser; apps: AppleAppSummary[] }) {
-  const [result, action] = useActionState(updateAppleUserAction, idleResult);
+  const [result, action, pending] = useActionState(updateAppleUserAction, idleResult);
   const locked = user.roles.includes('ACCOUNT_HOLDER');
   return (
     <div className="space-y-1">
@@ -123,6 +125,8 @@ export function EditAppleUserDialog({ accountId, user, apps }: { accountId: stri
         title={`Edit ${user.username}`}
         confirmLabel="Save"
         fields={{ accountId, userId: user.id }}
+        result={result}
+        pending={pending}
       >
         <RoleChecks selected={user.roles} />
         <AccessFields

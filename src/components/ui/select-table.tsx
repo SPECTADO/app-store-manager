@@ -1,10 +1,12 @@
 'use client';
 
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 import { Table, TBody, Td, Th, THead, Tr } from './table';
 
 export interface SelectRow {
   id: string;
+  /** what the row is, for the checkbox's accessible name ("3.4.0 (420)"); the id is used when absent */
+  label?: string;
   cells: ReactNode[];
   disabledReason?: string;
   warn?: string;
@@ -17,25 +19,34 @@ export function selectableIds(rows: SelectRow[]): string[] {
 
 /**
  * A <table> with a checkbox column, meant to sit inside the caller's <form>: every checked row posts
- * `name=<id>`; select-all skips disabled rows. `selectable: false` renders the table without the column.
+ * `name=<id>`; select-all skips disabled rows and stops at `maxSelected`. `selectable: false` renders the table
+ * without the column. Pass `selected` to own the selection (controlled); without it the table keeps its own.
  */
 export function SelectTable({
   name,
   head,
   rows,
   selectable,
+  selected: controlled,
+  maxSelected,
   onSelectionChange,
 }: {
   name: string;
   head: ReactNode[];
   rows: SelectRow[];
   selectable: boolean;
+  /** controlled selection: the caller keeps it in step through `onSelectionChange` */
+  selected?: string[];
+  /** select-all checks at most this many rows (the first ones) */
+  maxSelected?: number;
   onSelectionChange?: (ids: string[]) => void;
 }) {
-  const [selected, setSelected] = useState<string[]>([]);
-  const all = selectableIds(rows);
+  const [own, setOwn] = useState<string[]>([]);
+  const reasonId = useId();
+  const selected = controlled ?? own;
+  const all = selectableIds(rows).slice(0, maxSelected);
   const update = (next: string[]) => {
-    setSelected(next);
+    if (controlled === undefined) setOwn(next);
     onSelectionChange?.(next);
   };
   const toggle = (id: string) => update(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
@@ -71,7 +82,8 @@ export function SelectTable({
                   type="checkbox"
                   name={name}
                   value={row.id}
-                  aria-label={`Select ${row.id}`}
+                  aria-label={`Select ${row.label ?? row.id}`}
+                  aria-describedby={row.disabledReason ? `${reasonId}-${rows.indexOf(row)}` : undefined}
                   checked={selected.includes(row.id)}
                   disabled={!!row.disabledReason}
                   title={row.disabledReason}
@@ -84,7 +96,11 @@ export function SelectTable({
               <Td key={i}>
                 {cell}
                 {i === 0 && row.warn ? <p className="mt-0.5 text-xs text-amber-700">{row.warn}</p> : null}
-                {i === 0 && row.disabledReason ? <p className="mt-0.5 text-xs text-gray-500">{row.disabledReason}</p> : null}
+                {i === 0 && row.disabledReason ? (
+                  <p id={`${reasonId}-${rows.indexOf(row)}`} className="mt-0.5 text-xs text-gray-500">
+                    {row.disabledReason}
+                  </p>
+                ) : null}
               </Td>
             ))}
           </Tr>

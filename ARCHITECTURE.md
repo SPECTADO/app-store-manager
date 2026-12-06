@@ -187,7 +187,7 @@ Apple one-step send (v2, `/products/<id>/production/apple`, ADR-0014 dated amend
 ```
 view:   getReleaseContext(appId) [all builds, any state] → build picker (ineligible builds disabled with the reason)
         + describeAppleSend dry-run (the planned steps) in the confirm dialog
-sendAppleBuildToReviewAction → requireUser → zod → services/apple-release.sendAppleBuildToReview
+sendAppleBuildAction → requireUser → zod → services/apple-release.sendAppleBuildToReview
   → runStoreAction 'apple.release.send': fresh read → sendToReviewRefusal · appleSendEligibility · planAppleDraft
      · submit rules (submitRefusal, chooseDraft) — every predictable refusal before the first write
   → executeDraftPlan (create/rename version → attach build → what's new → release type → phased) → submitForReview
@@ -204,7 +204,7 @@ releaseAppleVersionAction (C2: type the version) → services/apple-release.rele
 Bulk expire of Apple builds (admin only, ADR-0024):
 ```
 builds page: listBuilds(appId) ∥ getReleaseContext(appId) → appleBuildRows(inventory, protectedBuilds(versions))
-expireAppleBuildsAction → requireAdmin → zod (token `expire <N>`, 1..50 ids) → services/builds.expireAppleBuilds
+expireBuildsAction → requireAdmin → zod (token `expire <N>`, 1..50 ids) → services/builds.expireAppleBuilds
   → assertAdmin → runStoreBatch 'apple.build.expire': prepare = the two reads; guard per build = allowedExpire
      (live / in review / unknown version state / Beta App Review refuse; in-group builds need confirmInUseIds)
   → one pending-first audit row per build → store.expireBuild(id) (PATCH expired=true; irreversible)
@@ -387,6 +387,21 @@ detail doc differs from the design doc, the detail doc and the code win.
 - **Security.** Store-user management needs a team key with the Admin role (Apple) and Admin permission plus a
   stored Developer ID (Google); the escalation is opt-in and a 403 is a setup hint. Store-user audit rows are
   admin-only; emails never reach audit params. See [security](docs/design/security.md) §16.
+- **Tool limits (not store limits).** The Apple production page offers the newest 50 uploads
+  (`getReleaseContext`), the "Send a build" picker of a TestFlight group the newest 200 (`listBuilds`, one page);
+  both pages say so, and an older build is sent in App Store Connect. One expire run takes at most 50 builds. In
+  the one-step send the version string is the build's marketing version and is read-only.
+- **Deviations from the design doc.** (1) The row actions of a group page (Remove, Submit for beta review, export
+  compliance) check on `listBuilds` (by group, then the newest 200), not on `readAppState`, so every build the page
+  lists can be acted on. (2) `getReleaseContext` reads the items of each READY_FOR_REVIEW draft submission again
+  with `include=appStoreVersion`, so the pre-check of the one-step send sees which items are version items and a
+  failed send can be resumed. (3) An unused open-testing track is refused on its channel page and as a send target,
+  not only hidden from the list. (4) Apple build attention entries carry `refs.groupId` and link to the group page.
+  (5) Dialogs that carry inputs (invite / edit store users, grants) and the add-testers form keep what was typed
+  when the action fails; the dialog stays open and shows the error (`ConfirmDialog` form mode, `keepFormOnSubmit`).
+- **Known gap.** The sync still pages builds per audience (sync.md §3.1): with two or more groups of one audience
+  that do not receive all builds, a group whose newest build is older than the builds read (50, at most 150) shows
+  as "Empty" on the dashboard and the channel list, while its detail page (a fresh read by group) shows the build.
 - **Still UNCONFIRMED until a live run:** the items of the design doc §9 (for example whether an expired build
   is listed without `filter[expired]`, the `PATCH /v1/users` visibleApps behaviour, the Play invitation shape),
   each designed for both outcomes. The first live run of the new calls is recorded in §12 when it happens.

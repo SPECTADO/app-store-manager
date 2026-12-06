@@ -21,7 +21,7 @@ import { isStoreError } from '@/lib/stores/errors';
 import type { PlayDeveloperUser, PlayGrant } from '@/lib/stores/google/types';
 import { registry } from '@/lib/stores/registry';
 import { db } from '@/lib/db';
-import { storeApps } from '@/db/schema';
+import { type StoreAccountRow, storeApps } from '@/db/schema';
 import { eq } from 'drizzle-orm';
 import { loadAccountRow } from './accounts';
 import { runAccountAction } from './common';
@@ -249,9 +249,14 @@ export async function cancelAppleInvitation(actor: Actor, accountId: string, inv
 
 // ── Google ─────────────────────────────────────────────────────────────────────────────────────────────────
 
-function developerIdOf(accountId: string): string {
-  const id = loadAccountRow(accountId).developerId;
+/**
+ * Read inside `check`, from the account runAccountAction loaded: the refusal is then audited and comes after the
+ * store and admin checks. The id is also written to the audit params.
+ */
+function developerIdOf(account: StoreAccountRow, params: Record<string, unknown>): string {
+  const id = account.developerId;
   if (!id) throw new GuardError('Enter the Developer ID on the account page first');
+  params.developerId = id;
   return id;
 }
 
@@ -280,18 +285,20 @@ export async function invitePlayUser(
   accountId: string,
   input: { email: string; permissions: string[]; grants: PlayGrant[] },
 ): Promise<void> {
-  const developerId = developerIdOf(accountId);
+  let developerId = '';
   const email = input.email.trim();
   const permissions = unique(input.permissions);
   const grants = input.grants.map((g) => ({ packageName: g.packageName, appLevelPermissions: unique(g.appLevelPermissions) }));
+  const params: Record<string, unknown> = { permissions, grantPackages: grants.map((g) => g.packageName), steps: 1 + grants.length };
   return runAccountAction({
     actor,
     storeAccountId: accountId,
     store: 'google',
     action: 'google.user.invite',
     target: (a) => `${a.label} · invite ${email}`,
-    params: { developerId, permissions, grantPackages: grants.map((g) => g.packageName), steps: 1 + grants.length },
-    check: async ({ store }) => {
+    params,
+    check: async ({ account, store }) => {
+      developerId = developerIdOf(account, params);
       const refusal =
         newPermissionsRefusal(permissions, [], PLAY_DEVELOPER_PERMISSIONS) ??
         grants.map((g) => newPermissionsRefusal(g.appLevelPermissions, [], PLAY_APP_PERMISSIONS)).find((r) => r !== null) ??
@@ -326,9 +333,9 @@ export async function invitePlayUser(
 }
 
 export async function updatePlayUser(actor: Actor, accountId: string, email: string, permissions: string[]): Promise<void> {
-  const developerId = developerIdOf(accountId);
+  let developerId = '';
   const next = unique(permissions);
-  const params: Record<string, unknown> = { developerId, permissionsTo: next };
+  const params: Record<string, unknown> = { permissionsTo: next };
   let target = email;
   return runAccountAction({
     actor,
@@ -338,6 +345,7 @@ export async function updatePlayUser(actor: Actor, accountId: string, email: str
     target: (a) => `${a.label} · ${email}`,
     params,
     check: async ({ account, store }) => {
+      developerId = developerIdOf(account, params);
       const user = findPlayUser(await store.listDeveloperUsers(developerId), email);
       const refusal =
         playUserRefusal(user, account.keyIdentity, 'update', next) ??
@@ -354,7 +362,8 @@ export async function updatePlayUser(actor: Actor, accountId: string, email: str
 
 /** C2: `confirm` must be the user's email. */
 export async function removePlayUser(actor: Actor, accountId: string, email: string, confirm: string): Promise<void> {
-  const developerId = developerIdOf(accountId);
+  let developerId = '';
+  const params: Record<string, unknown> = {};
   let target = email;
   return runAccountAction({
     actor,
@@ -362,8 +371,9 @@ export async function removePlayUser(actor: Actor, accountId: string, email: str
     store: 'google',
     action: 'google.user.remove',
     target: (a) => `${a.label} · remove ${email}`,
-    params: { developerId },
+    params,
     check: async ({ account, store }) => {
+      developerId = developerIdOf(account, params);
       const user = findPlayUser(await store.listDeveloperUsers(developerId), email);
       const refusal = playUserRefusal(user, account.keyIdentity, 'remove');
       if (refusal) throw new GuardError(refusal);
@@ -383,9 +393,9 @@ export async function setPlayGrant(
   email: string,
   grant: PlayGrant | { packageName: string; appLevelPermissions: null },
 ): Promise<void> {
-  const developerId = developerIdOf(accountId);
+  let developerId = '';
   const next = grant.appLevelPermissions === null ? null : unique(grant.appLevelPermissions);
-  const params: Record<string, unknown> = { developerId, packageName: grant.packageName, op: next === null ? 'delete' : 'set', permissions: next ?? [] };
+  const params: Record<string, unknown> = { packageName: grant.packageName, op: next === null ? 'delete' : 'set', permissions: next ?? [] };
   let op: 'create' | 'update' | 'delete' = 'update';
   let target = email;
   return runAccountAction({
@@ -396,6 +406,7 @@ export async function setPlayGrant(
     target: (a) => `${a.label} · ${email} · ${grant.packageName}`,
     params,
     check: async ({ account, store }) => {
+      developerId = developerIdOf(account, params);
       const user = findPlayUser(await store.listDeveloperUsers(developerId), email);
       const refusal = playUserRefusal(user, account.keyIdentity, 'grant');
       if (refusal) throw new GuardError(refusal);

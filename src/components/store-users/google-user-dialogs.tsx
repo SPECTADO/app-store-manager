@@ -63,7 +63,7 @@ export function PermissionChecks({
 }
 
 export function InvitePlayUserDialog({ accountId, packages }: { accountId: string; packages: PlayPackage[] }) {
-  const [result, action] = useActionState(invitePlayUserAction, idleResult);
+  const [result, action, pending] = useActionState(invitePlayUserAction, idleResult);
   return (
     <div className="space-y-2">
       <ConfirmDialog
@@ -73,6 +73,8 @@ export function InvitePlayUserDialog({ accountId, packages }: { accountId: strin
         title="Invite a developer-account user"
         confirmLabel="Send invitation"
         fields={{ accountId }}
+        result={result}
+        pending={pending}
       >
         <Field htmlFor="play-invite-email" label="Email" error={result.ok ? undefined : result.error.fieldErrors?.email}>
           <Input id="play-invite-email" name="email" type="email" required autoComplete="off" />
@@ -100,7 +102,7 @@ export function EditPlayUserDialog({
   user: PlayDeveloperUser;
   serviceAccountEmail: string;
 }) {
-  const [result, action] = useActionState(updatePlayUserAction, idleResult);
+  const [result, action, pending] = useActionState(updatePlayUserAction, idleResult);
   const own = !user.partial && user.email.toLowerCase() === serviceAccountEmail.toLowerCase();
   return (
     <div className="space-y-1">
@@ -112,6 +114,8 @@ export function EditPlayUserDialog({
         title={`Edit ${user.email}`}
         confirmLabel="Save"
         fields={{ accountId, email: user.email }}
+        result={result}
+        pending={pending}
       >
         <PermissionChecks name="permissions" legend="Account permissions" catalogue={PLAY_DEVELOPER_PERMISSIONS} selected={user.developerAccountPermissions} />
         {own ? (
@@ -170,14 +174,18 @@ export function GrantDialogs({
   grant: PlayGrant | undefined;
   serviceAccountEmail: string;
 }) {
-  const [result, action] = useActionState(setPlayGrantAction, idleResult);
+  // two states: a failed save keeps its dialog open with the ticks, a removal reports next to the buttons
+  const [saved, save, saving] = useActionState(setPlayGrantAction, idleResult);
+  const [removed, remove] = useActionState(setPlayGrantAction, idleResult);
   const refusal = playUserRefusal(user, serviceAccountEmail, 'grant');
   const fields = { accountId, email: user.email, packageName: pkg.packageName };
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap gap-1">
         <ConfirmDialog
-          action={action}
+          action={save}
+          result={saved}
+          pending={saving}
           triggerLabel={grant ? 'Edit grant' : 'Add grant'}
           triggerDisabled={refusal !== null}
           triggerTitle={refusal ?? undefined}
@@ -189,7 +197,7 @@ export function GrantDialogs({
         </ConfirmDialog>
         {grant ? (
           <ConfirmDialog
-            action={action}
+            action={remove}
             triggerLabel="Remove grant"
             triggerVariant="danger"
             triggerDisabled={refusal !== null}
@@ -203,7 +211,8 @@ export function GrantDialogs({
           </ConfirmDialog>
         ) : null}
       </div>
-      <FormMessage result={result} />
+      <FormMessage result={saved} />
+      <FormMessage result={removed} />
     </div>
   );
 }

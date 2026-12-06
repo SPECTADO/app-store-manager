@@ -1,6 +1,6 @@
-import { and, eq, gte } from 'drizzle-orm';
+import { and, eq, gte, inArray } from 'drizzle-orm';
 import { auditLog, snapshots } from '@/db/schema';
-import { GuardError } from '@/lib/actions/result';
+import { GuardError, isGuardError } from '@/lib/actions/result';
 import { db } from '@/lib/db';
 import { testflightBuildSlot } from '@/lib/domain/channels';
 import {
@@ -15,6 +15,7 @@ import type {
   AppleAppState,
   AppleBetaGroup,
   AppleBuild,
+  AppleInventoryBuild,
   ApplePublicLinkPatch,
   AppleTeamUser,
   AppleTester,
@@ -75,19 +76,27 @@ function snapshotApple(storeAppId: string): AppleSnapshotState | null {
   return row?.data?.apple ?? null;
 }
 
+/**
+ * Beta review submissions of the last 24 h: a successful 'apple.tf.beta_review_submit', or an 'apple.tf.build_add'
+ * (sendBuildToGroup) whose progress shows the submit step done.
+ */
 function submissionsLast24h(storeAppId: string, now: number): number {
   return db()
-    .select({ id: auditLog.id })
+    .select({ action: auditLog.action, outcome: auditLog.outcome, progress: auditLog.progress })
     .from(auditLog)
     .where(
       and(
         eq(auditLog.storeAppId, storeAppId),
-        eq(auditLog.action, 'apple.tf.beta_review_submit'),
-        eq(auditLog.outcome, 'ok'),
+        inArray(auditLog.action, ['apple.tf.beta_review_submit', 'apple.tf.build_add']),
         gte(auditLog.at, new Date(now - DAY_MS)),
       ),
     )
-    .all().length;
+    .all()
+    .filter((r) => {
+      if (r.action === 'apple.tf.beta_review_submit') return r.outcome === 'ok';
+      const done = r.progress?.done;
+      return Array.isArray(done) && done.includes('submitBetaReview');
+    }).length;
 }
 
 function appleStoreOf(loaded: LoadedStoreApp): AppleStore {
@@ -137,7 +146,41 @@ function labels(storeAppId: string, buildId: string, groupId?: string) {
   };
 }
 
-function refuse(action: TestFlightBuildAction, l: Located): string {
+type Names = ReturnType<typeof labels>;
+
+/** The fresh build replaces the snapshot labels (a build outside the sync window is not in the snapshot). */
+function nameBuild(names: Names, params: Record<string, unknown>, build: AppleBuild): void {
+  names.build = `${build.marketingVersion ?? '?'} (${build.number})`;
+  names.version = build.marketingVersion ?? undefined;
+  names.buildNumber = build.number;
+  params.version = names.version;
+  params.buildNumber = names.buildNumber;
+}
+
+export const BUILD_NOT_FOUND = 'Build not found among the newest 200 builds or in this TestFlight group';
+
+/**
+ * One build read the way the channel page reads it (design v2-rework §4.5): from the builds of `groupId` when given
+ * (any age, expired or not), else from the newest 200. Never from readAppState, which holds only the sync window.
+ */
+async function freshBuild(
+  store: AppleStore,
+  appId: string,
+  buildId: string,
+  groupId?: string,
+): Promise<{ build: AppleInventoryBuild; groups: AppleBetaGroup[] }> {
+  if (groupId) {
+    const inGroup = await store.listBuilds(appId, { groupId });
+    const build = inGroup.builds.find((b) => b.id === buildId);
+    if (build) return { build, groups: inGroup.groups };
+  }
+  const newest = await store.listBuilds(appId, { maxPages: 1 });
+  const build = newest.builds.find((b) => b.id === buildId);
+  if (!build) throw new GuardError(BUILD_NOT_FOUND);
+  return { build, groups: newest.groups };
+}
+
+function refuse(action: TestFlightBuildAction, l: Pick<Located, 'build' | 'group'>): string {
   switch (action) {
     case 'addBuildToGroup':
       if (l.group?.hasAccessToAllBuilds) return 'This group receives all builds automatically';
@@ -171,14 +214,40 @@ async function buildGroupAction(
   kind: 'addBuildToGroup' | 'removeBuildFromGroup',
 ): Promise<void> {
   const names = labels(input.storeAppId, input.buildId, input.groupId);
+  const params: Record<string, unknown> = {
+    buildId: input.buildId,
+    version: names.version,
+    buildNumber: names.buildNumber,
+    groupId: input.groupId,
+    groupName: names.group,
+  };
   await runStoreAction({
     actor,
     storeAppId: input.storeAppId,
     store: 'apple',
     action: kind === 'addBuildToGroup' ? 'apple.tf.build_add' : 'apple.tf.build_remove',
     target: (l) => `${l.product.name} · TestFlight '${names.group}' ${kind === 'addBuildToGroup' ? '←' : '✕'} ${names.build}`,
-    params: { buildId: input.buildId, version: names.version, buildNumber: names.buildNumber, groupId: input.groupId, groupName: names.group },
+    params,
     async check({ loaded, store }) {
+      if (kind === 'removeBuildFromGroup') {
+        // the same read as the channel page: every build of the group, of any age, expired or not
+        const inventory = await store.listBuilds(loaded.app.storeRef, { groupId: input.groupId });
+        const group = inventory.groups.find((g) => g.id === input.groupId);
+        if (!group) throw new GuardError('This TestFlight group no longer exists');
+        names.group = group.name;
+        params.groupName = group.name;
+        const build = inventory.builds.find((b) => b.id === input.buildId);
+        if (!build) {
+          throw new GuardError(
+            group.hasAccessToAllBuilds
+              ? 'This group receives all builds automatically: the build cannot be removed'
+              : 'The build is not in this group',
+          );
+        }
+        nameBuild(names, params, build);
+        assertAllowed(allowedBuildActions(build, group, { groups: inventory.groups }), kind, refuse(kind, { build, group }));
+        return;
+      }
       const state = await store.readAppState(loaded.app.storeRef);
       const located = locate(state, input.buildId, input.groupId);
       const allowed = allowedBuildActions(located.build, located.group, { groups: state.groups });
@@ -195,20 +264,26 @@ export const addBuildToGroup = (actor: Actor, input: BuildGroupInput) => buildGr
 export const removeBuildFromGroup = (actor: Actor, input: BuildGroupInput) =>
   buildGroupAction(actor, input, 'removeBuildFromGroup');
 
-export async function submitBetaReview(actor: Actor, input: { storeAppId: string; buildId: string }): Promise<void> {
+/** `groupId`: the group page the build was opened from, so a build older than the newest 200 is still found. */
+export async function submitBetaReview(
+  actor: Actor,
+  input: { storeAppId: string; buildId: string; groupId?: string | undefined },
+): Promise<void> {
   const names = labels(input.storeAppId, input.buildId);
+  const params: Record<string, unknown> = { buildId: input.buildId, version: names.version, buildNumber: names.buildNumber };
   await runStoreAction({
     actor,
     storeAppId: input.storeAppId,
     store: 'apple',
     action: 'apple.tf.beta_review_submit',
     target: (l) => `${l.product.name} · Beta App Review ← ${names.build}`,
-    params: { buildId: input.buildId, version: names.version, buildNumber: names.buildNumber },
+    params,
     async check({ loaded, store }) {
-      const state = await store.readAppState(loaded.app.storeRef);
-      const l = locate(state, input.buildId);
+      const fresh = await freshBuild(store, loaded.app.storeRef, input.buildId, input.groupId);
+      nameBuild(names, params, fresh.build);
+      const l = { build: fresh.build, group: null };
       const precheck = await store.betaReviewPrecheck(loaded.app.storeRef, input.buildId);
-      const allowed = allowedBuildActions(l.build, null, { groups: state.groups, precheckBlockers: precheck.blockers });
+      const allowed = allowedBuildActions(l.build, null, { groups: fresh.groups, precheckBlockers: precheck.blockers });
       if (precheck.blockers.length > 0) {
         throw new GuardError(`Beta review is blocked: ${precheck.blockers.join('; ')}`);
       }
@@ -220,25 +295,27 @@ export async function submitBetaReview(actor: Actor, input: { storeAppId: string
 
 export async function declareEncryption(
   actor: Actor,
-  input: { storeAppId: string; buildId: string; usesNonExemptEncryption: boolean },
+  input: { storeAppId: string; buildId: string; usesNonExemptEncryption: boolean; groupId?: string | undefined },
 ): Promise<void> {
   const names = labels(input.storeAppId, input.buildId);
+  const params: Record<string, unknown> = {
+    buildId: input.buildId,
+    version: names.version,
+    buildNumber: names.buildNumber,
+    usesNonExemptEncryption: input.usesNonExemptEncryption,
+  };
   await runStoreAction({
     actor,
     storeAppId: input.storeAppId,
     store: 'apple',
     action: 'apple.tf.encryption_declare',
     target: (l) => `${l.product.name} · Export compliance ← ${names.build}`,
-    params: {
-      buildId: input.buildId,
-      version: names.version,
-      buildNumber: names.buildNumber,
-      usesNonExemptEncryption: input.usesNonExemptEncryption,
-    },
+    params,
     async check({ loaded, store }) {
-      const state = await store.readAppState(loaded.app.storeRef);
-      const l = locate(state, input.buildId);
-      assertAllowed(allowedBuildActions(l.build, null, { groups: state.groups }), 'declareEncryption', refuse('declareEncryption', l));
+      const fresh = await freshBuild(store, loaded.app.storeRef, input.buildId, input.groupId);
+      nameBuild(names, params, fresh.build);
+      const l = { build: fresh.build, group: null };
+      assertAllowed(allowedBuildActions(l.build, null, { groups: fresh.groups }), 'declareEncryption', refuse('declareEncryption', l));
     },
     run: async ({ store }) => store.declareEncryption(input.buildId, input.usesNonExemptEncryption),
   });
@@ -263,19 +340,25 @@ export async function addTester(
 
 export async function removeTester(
   actor: Actor,
-  input: { storeAppId: string; groupId: string; testerId: string; email?: string },
+  input: { storeAppId: string; groupId: string; testerId: string },
 ): Promise<void> {
   const group = snapshotApple(input.storeAppId)?.groups.find((g) => g.id === input.groupId);
+  // The audit target names the tester from the fresh read in `check`, never from the caller (the target is
+  // resolved again after `check`); a tester without an email (joined by public link) is named by its id.
+  let tester = input.testerId;
   await runStoreAction({
     actor,
     storeAppId: input.storeAppId,
     store: 'apple',
     action: 'apple.tf.tester_remove',
-    target: (l) => `${l.product.name} · TestFlight '${group?.name ?? input.groupId}' ✕ ${input.email ?? input.testerId}`,
+    target: (l) => `${l.product.name} · TestFlight '${group?.name ?? input.groupId}' ✕ ${tester}`,
     params: { groupId: input.groupId, groupName: group?.name, testerId: input.testerId },
     async check({ loaded, store }) {
-      const state = await store.readAppState(loaded.app.storeRef);
-      if (!state.groups.some((g) => g.id === input.groupId)) throw new GuardError('This TestFlight group no longer exists');
+      const groups = await store.listBetaGroups(loaded.app.storeRef);
+      if (!groups.some((g) => g.id === input.groupId)) throw new GuardError('This TestFlight group no longer exists');
+      const found = (await store.listGroupTesters(input.groupId)).find((t) => t.id === input.testerId);
+      if (!found) throw new GuardError('This tester is not in this group');
+      tester = found.email || input.testerId;
     },
     run: async ({ store }) => store.removeTester(input.groupId, input.testerId),
   });
@@ -319,15 +402,26 @@ export function buildRowActions(
   };
 }
 
-/** C2 token of declareEncryption: the build number, from the last snapshot; null when the build is unknown. */
-export function encryptionConfirmToken(storeAppId: string, buildId: string): string | null {
-  return snapshotApple(storeAppId)?.builds.find((b) => b.id === buildId)?.number ?? null;
+/**
+ * C2 token of declareEncryption: the build number, from the last snapshot, else from a fresh read (a build outside
+ * the sync window is listed on the channel page but is not in the snapshot); null when the build is unknown.
+ */
+export async function encryptionConfirmToken(storeAppId: string, buildId: string, groupId?: string): Promise<string | null> {
+  const known = snapshotApple(storeAppId)?.builds.find((b) => b.id === buildId)?.number;
+  if (known) return known;
+  try {
+    const loaded = await loadStoreApp(storeAppId);
+    return (await freshBuild(appleStoreOf(loaded), loaded.app.storeRef, buildId, groupId)).build.number;
+  } catch (e) {
+    if (isGuardError(e)) return null;
+    throw e;
+  }
 }
 
 
 // ── Channels, testers and public link (design v2-rework §4.5) ──────────────────────────────────────────────
 
-export const NEWEST_BUILDS_ONLY = 'Build not found among the newest 200: use the Builds page';
+export const NEWEST_BUILDS_ONLY = 'Build not found among the newest 200 uploads: an older build has to be added in App Store Connect';
 /** Candidates whose adapter precheck the channel page runs (3 store calls each); the action checks again. */
 const PRECHECK_LIMIT = 8;
 
@@ -369,6 +463,8 @@ export function planGroupSend(
 export interface ChannelBuildRow {
   build: AppleBuild;
   slot: ChannelSlot;
+  /** expired builds stay listed (they can still be removed from the group) and are shown as "Expired" */
+  expired: boolean;
 }
 
 export interface SendCandidate {
@@ -415,7 +511,7 @@ export async function getAppleChannel(
 
   const newest = await store.listBuilds(appId, { maxPages: 1 });
   const slotsOf = (builds: readonly AppleBuild[]): ChannelBuildRow[] =>
-    builds.map((build) => ({ build, slot: testflightBuildSlot(build, group) }));
+    builds.map((build) => ({ build, slot: testflightBuildSlot(build, group), expired: build.expired }));
   if (group.hasAccessToAllBuilds) {
     const members = newest.builds.filter(
       (b) => !b.expired && (b.processingState === 'PROCESSING' || b.processingState === 'VALID'),

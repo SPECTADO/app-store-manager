@@ -299,7 +299,8 @@ Shared primitives (`src/components/ui`): `ChannelStateBadge` (state label and to
 One table row per product with a block of channel rows per store: channel name, `ChannelStateBadge`, `current`
 (version, build), and `next` ("next 101 Halted 5 %"). Rows link with `channelHref`: production to
 `/production/<store>`, a TestFlight group to `/channels/apple/<groupId>`, a Play track to
-`/channels/google/<track>`. Attention chips keep `entryHref`, retargeted to the same routes. Filter `?attention=1`
+`/channels/google/<track>`. Attention chips keep `entryHref`, retargeted to the same routes (an Apple build chip
+links to the page of the group that holds the build, `refs.groupId`; to the channel list when no group is known). Filter `?attention=1`
 and the sort by attention are unchanged. The overview shows the same channel table plus stats; the old "Open
 wizard / TestFlight / tracks" buttons are gone.
 
@@ -325,7 +326,9 @@ wizard / TestFlight / tracks" buttons are gone.
 ### 7.5 Channels and testers (functions 2 and 3)
 - **List** (`/channels/apple`, `/channels/google`): the channel rows of the snapshot with state and links to the detail.
 - **Apple group detail**: header (name, internal or external, all-builds badge, state), the builds in the group
-  with their state and Remove, a "Send a build" picker (newest 200 builds; ineligible disabled with the reason),
+  with their state and Remove (an expired build still in the group is listed as "Expired" and can be removed), a
+  "Send a build" picker (newest 200 builds; ineligible disabled with the reason; an older build is added in App
+  Store Connect),
   the **public link** card (external groups: `CopyField`, Enable, Disable with a confirm "the current link stops
   working", limit form 1 to 10,000 or "No limit"), and the testers table with an add form. The add form is a
   textarea, one tester per line `email[, first name[, last name]]`, 1 to 50, validated; the result is a table with

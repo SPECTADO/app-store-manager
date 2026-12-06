@@ -41,12 +41,23 @@ function toGrant(g: z.infer<typeof grantSchema>, fallbackPackage = ''): PlayGran
   return { packageName: g.packageName ?? fallbackPackage, appLevelPermissions: g.appLevelPermissions ?? [] };
 }
 
-/** accessState passes through as the API string; the email falls back to the tail of `name` */
+/** The tail of `developers/{id}/users/{email}` is percent-encoded; the `email` attribute never is. */
+function emailFromName(name: string | undefined): string | undefined {
+  const tail = name?.split('/users/')[1];
+  if (!tail) return undefined;
+  try {
+    return decodeURIComponent(tail);
+  } catch {
+    return tail; // a bare '%' that is not an escape: the tail is the address itself
+  }
+}
+
+/** accessState passes through as the API string; the email is used verbatim and falls back to the tail of `name` */
 function toUser(op: string, u: z.infer<typeof userSchema>): PlayDeveloperUser {
-  const email = u.email ?? u.name?.split('/users/')[1];
+  const email = u.email ?? emailFromName(u.name);
   if (!email) throw unexpected(op, 'users');
   return {
-    email: decodeURIComponent(email),
+    email,
     accessState: u.accessState ?? '',
     developerAccountPermissions: u.developerAccountPermissions ?? [],
     grants: (u.grants ?? []).map((g) => toGrant(g)),

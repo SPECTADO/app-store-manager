@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { type ActionResult, GuardError, errorResult, fromStoreError, fromZod, okResult } from '@/lib/actions/result';
 import { requireUser } from '@/lib/auth/guards';
 import {
+  BUILD_NOT_FOUND,
   addTesters,
   declareEncryption,
   encryptionConfirmToken,
@@ -23,7 +24,8 @@ import { parseTesterLines } from './parse-testers';
 
 const id = z.string().min(1).max(200);
 const buildGroup = z.object({ storeAppId: id, groupId: id, buildId: id });
-const buildOnly = z.object({ storeAppId: id, buildId: id });
+/** `groupId`: the group page the form is on, so the service finds a build older than the newest 200 */
+const buildOnly = z.object({ storeAppId: id, buildId: id, groupId: id.optional() });
 
 function done(message: string): ActionResult {
   revalidatePath('/products/[productId]', 'layout');
@@ -75,11 +77,13 @@ export async function submitBetaReviewAction(prev: ActionResult, form: FormData)
 export async function declareEncryptionAction(prev: ActionResult, form: FormData): Promise<ActionResult> {
   void prev;
   const actor = await requireUser();
-  const base = z.object({ storeAppId: id, buildId: id, uses: z.enum(['true', 'false']) }).safeParse(Object.fromEntries(form));
+  const base = z
+    .object({ storeAppId: id, buildId: id, groupId: id.optional(), uses: z.enum(['true', 'false']) })
+    .safeParse(Object.fromEntries(form));
   if (!base.success) return fromZod(base.error);
   try {
-    const expected = encryptionConfirmToken(base.data.storeAppId, base.data.buildId);
-    if (expected === null) throw new GuardError('This build is not in the last snapshot: refresh and try again');
+    const expected = await encryptionConfirmToken(base.data.storeAppId, base.data.buildId, base.data.groupId);
+    if (expected === null) throw new GuardError(BUILD_NOT_FOUND);
     const confirmed = z.object({ confirm: z.literal(expected, { error: `Type the build number ${expected} to confirm` }) }).safeParse({
       confirm: form.get('confirm'),
     });
@@ -87,6 +91,7 @@ export async function declareEncryptionAction(prev: ActionResult, form: FormData
     await declareEncryption(actor, {
       storeAppId: base.data.storeAppId,
       buildId: base.data.buildId,
+      groupId: base.data.groupId,
       usesNonExemptEncryption: base.data.uses === 'true',
     });
     return done('Export compliance answer saved');
@@ -133,7 +138,8 @@ export async function addTestersAction(prev: ActionResult, form: FormData): Prom
   }
 }
 
-const removeTesterSchema = z.object({ storeAppId: id, groupId: id, testerId: id, email: z.string().max(320).optional() });
+/** The audit row names the tester from the store's own list: no email is taken from the form. */
+const removeTesterSchema = z.object({ storeAppId: id, groupId: id, testerId: id });
 
 export async function removeTesterAction(prev: ActionResult, form: FormData): Promise<ActionResult> {
   void prev;

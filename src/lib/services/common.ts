@@ -145,6 +145,8 @@ async function runStoreActionBody<S extends Store, T>(spec: StoreActionSpec<S, T
     // Safe: the store check above guarantees storeFor returns the adapter type that S names.
     ctx = { loaded, store: storeFor(loaded) as StoreFor<S> };
     await spec.check(ctx);
+    // A function target is resolved again after `check`, so it can name what the fresh read found.
+    if (typeof spec.target !== 'string') start = { ...start, target: spec.target(loaded) };
   } catch (e) {
     recordAudit(start, { outcome: 'error', ...describeRefusal(e) });
     throw e;

@@ -231,3 +231,6 @@ export function playBuildRows(inv: PlayBuildInventory, labels: Readonly<Record<s
     where: c.where,
   }));
 }
+
+/** Builds one "Expire builds" run takes at most (the action, the service and the Builds page share it). */
+export const EXPIRE_MAX_BUILDS = 50;

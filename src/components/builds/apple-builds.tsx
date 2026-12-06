@@ -10,7 +10,7 @@ import { RelativeTime } from '@/components/ui/relative-time';
 import { type SelectRow, SelectTable } from '@/components/ui/select-table';
 import { TBody, THead, Table, Td, Th, Tr } from '@/components/ui/table';
 import { type ActionResult, idleResult } from '@/lib/actions/result';
-import type { AppleBuildRow } from '@/lib/domain/build-usage';
+import { type AppleBuildRow, EXPIRE_MAX_BUILDS } from '@/lib/domain/build-usage';
 import { EXPIRY_WARNING, buildStateMeta, describeItems, isInUse, isSelectable, usedByText } from './build-view';
 
 export interface AppleBuildsProps {
@@ -29,6 +29,7 @@ function toSelectRow(row: AppleBuildRow, now: number): SelectRow {
   const inUse = isInUse(row);
   return {
     id: row.build.id,
+    label: row.label,
     disabledReason: row.expire.refusal !== null ? (row.expire.reason ?? 'Cannot be expired') : undefined,
     warn: inUse ? row.expire.confirmReasons.join('; ') : undefined,
     cells: [
@@ -69,9 +70,10 @@ export function AppleBuilds({ storeAppId, rows, canExpire, truncated, now, actio
   const [acked, setAcked] = useState<string | null>(null);
   const [seen, setSeen] = useState(result);
   if (seen !== result) {
-    // a new action result remounts the table (key below): drop the selection that belonged to the old one
+    // The selection lives here (the table is controlled). A successful run drops it: its builds are expired now.
+    // A failed run keeps it, so the admin can correct and confirm again.
     setSeen(result);
-    setSelected([]);
+    if (result.ok) setSelected([]);
     setAcked(null);
   }
 
@@ -81,6 +83,8 @@ export function AppleBuilds({ storeAppId, rows, canExpire, truncated, now, actio
   const inUseKey = inUse.map((r) => r.build.id).join(',');
   const ackOk = inUse.length === 0 || acked === inUseKey;
   const n = chosen.length;
+  const overLimit = n > EXPIRE_MAX_BUILDS;
+  const limitText = `At most ${EXPIRE_MAX_BUILDS} builds can be expired in one run`;
   const items = result.ok && result.items ? describeItems(rows, result.items) : [];
 
   return (
@@ -92,14 +96,14 @@ export function AppleBuilds({ storeAppId, rows, canExpire, truncated, now, actio
             action={dispatch}
             triggerLabel={n === 0 ? 'Expire builds' : `Expire ${n} ${n === 1 ? 'build' : 'builds'}`}
             triggerVariant="danger"
-            triggerDisabled={n === 0}
-            triggerTitle={n === 0 ? 'Select builds to expire' : undefined}
+            triggerDisabled={n === 0 || overLimit}
+            triggerTitle={n === 0 ? 'Select builds to expire' : overLimit ? limitText : undefined}
             title={`Expire ${n} ${n === 1 ? 'build' : 'builds'}`}
             confirmLabel={`Expire ${n} ${n === 1 ? 'build' : 'builds'}`}
             confirmVariant="danger"
             mode="c2"
             token={`expire ${n}`}
-            blocked={n === 0 || !ackOk}
+            blocked={n === 0 || overLimit || !ackOk}
             fields={{ storeAppId }}
           >
             {chosen.map((r) => (
@@ -125,7 +129,11 @@ export function AppleBuilds({ storeAppId, rows, canExpire, truncated, now, actio
               />
             ) : null}
           </ConfirmDialog>
-          <p className="text-xs text-gray-500">Only administrators can expire builds.</p>
+          <p className={overLimit ? 'text-xs text-red-700' : 'text-xs text-gray-500'} role={overLimit ? 'alert' : undefined}>
+            {overLimit
+              ? `${limitText}: ${n} are selected. Untick ${n - EXPIRE_MAX_BUILDS}.`
+              : `Only administrators can expire builds. ${limitText}; "Select all" stops there.`}
+          </p>
         </div>
       ) : null}
       <SelectTable
@@ -133,8 +141,9 @@ export function AppleBuilds({ storeAppId, rows, canExpire, truncated, now, actio
         head={HEAD}
         rows={rows.map((r) => toSelectRow(r, now))}
         selectable={canExpire}
+        selected={selected}
+        maxSelected={EXPIRE_MAX_BUILDS}
         onSelectionChange={setSelected}
-        key={items.map((i) => `${i.label}:${i.status}`).join('|')}
       />
       <FormMessage result={result.ok ? { ok: true, message: result.items ? result.message : '' } : result} />
       {items.length > 0 ? (

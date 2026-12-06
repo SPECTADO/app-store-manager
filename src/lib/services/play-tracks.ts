@@ -3,7 +3,7 @@ import { snapshots } from '@/db/schema';
 import { GuardError } from '@/lib/actions/result';
 import { db } from '@/lib/db';
 import { classifyTrack, trackSummaries } from '@/lib/domain/classify-google';
-import { playReleaseSlot } from '@/lib/domain/channels';
+import { playReleaseSlot, unusedOpenTrackRefusal } from '@/lib/domain/channels';
 import { type PlayCandidate, allowedPromote, candidateVersionCodes, playCandidates, promoteTargets } from '@/lib/domain/play-candidates';
 import { compareVersionCodes, joinReleases } from '@/lib/domain/release-stage';
 import type { Actor, ChannelRow, ChannelSlot } from '@/lib/domain/types';
@@ -90,6 +90,12 @@ function notApprovedKeys(storeAppId: string, track: string): string[] {
   return summaries.filter((s) => s.lifecycle === 'NOT_APPROVED').map(releaseKey);
 }
 
+/** Open testing is managed only while it holds a release (fresh tracks, or the snapshot's release summaries). */
+function assertTrackManaged(storeAppId: string, ctx: PlayReleaseContext, track: string): void {
+  const refusal = unusedOpenTrackRefusal({ tracks: ctx.tracks, summaries: snapshotGoogle(storeAppId)?.summaries ?? {} }, track);
+  if (refusal) throw new GuardError(refusal);
+}
+
 /** Planner dry-run on a fresh context: which releases are sent and which are superseded. Nothing is written. */
 export async function previewPromote(input: PromoteInput): Promise<PromoteReview> {
   const loaded = await loadStoreApp(input.storeAppId);
@@ -97,6 +103,7 @@ export async function previewPromote(input: PromoteInput): Promise<PromoteReview
   const pc = toContext(loaded.app.storeRef, ctx, snapshotGoogle(input.storeAppId)?.versionLabels ?? {});
   const refusal = allowedPromote(input.track, input.versionCode, pc.candidates);
   if (refusal) throw new GuardError(REFUSALS[refusal]);
+  assertTrackManaged(input.storeAppId, ctx, input.track);
   const track = ctx.tracks.find((t) => t.track === input.track);
   if (!track) throw new GuardError(`Track ${input.track} does not exist for this app`);
   const plan = planTrackUpdate(
@@ -151,6 +158,7 @@ export async function promoteToTrack(actor: Actor, input: PromoteCommit): Promis
       const ctx = await store.getReleaseContext(loaded.app.storeRef);
       const refusal = allowedPromote(input.track, input.versionCode, playCandidates({ tracks: ctx.tracks, bundles: ctx.bundles, apks: ctx.apks }));
       if (refusal) throw new GuardError(REFUSALS[refusal]);
+      assertTrackManaged(input.storeAppId, ctx, input.track);
     },
     run: async ({ loaded, store }) =>
       store.promote(loaded.app.storeRef, {
@@ -220,6 +228,7 @@ export async function getPlayChannel(storeAppId: string, track: string): Promise
       (e: unknown) => ({ error: e instanceof Error ? e.message : 'Could not read the tester groups' }),
     ),
   ]);
+  assertTrackManaged(storeAppId, ctx, track);
   const labels = google?.versionLabels ?? {};
   const joined = joinReleases(ctx.tracks.find((t) => t.track === track)?.releases ?? [], google ? trackSummaries(google.summaries, track) : null);
   const releases = joined

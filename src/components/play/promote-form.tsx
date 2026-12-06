@@ -39,7 +39,7 @@ export function PromoteForm({
       <CardBody>
         <form method="get" action={`/products/${productId}/channels/google/${encodeURIComponent(track)}`} className="space-y-4">
           <input type="hidden" name="promote" value="1" />
-          <BuildPicker options={options} defaultValue={values.versionCode ?? ''} />
+          <BuildPicker options={options} defaultValue={values.versionCode ?? ''} manualDefaultValue={values.manualVersionCode ?? ''} />
           <Field
             htmlFor="promote-notes"
             label="Release notes (optional)"

@@ -176,3 +176,41 @@ describe('channels (design v2-rework §4.6)', () => {
     expect((await getPlayChannel(app.id, 'alpha')).joinLink).toBeNull();
   });
 });
+
+describe('open testing is a channel only while it holds a release (function 2)', () => {
+  const emptyBeta = async () => {
+    const app = await addApp(FIXTURE_IDS.google.tickets, 'Tickets');
+    const g = mockWorld().google[FIXTURE_IDS.google.tickets];
+    const beta = track(FIXTURE_IDS.google.tickets, 'beta');
+    if (!g || !beta) throw new Error('fixture missing');
+    beta.releases = [];
+    g.summaries.beta = [];
+    await refreshApp(app.id, 'schedule');
+    return app;
+  };
+
+  it('hides the row, refuses the channel page and refuses sending a build, audited as guard without a store write', async () => {
+    const app = await emptyBeta();
+    expect(getPlayChannelList(app.id).channels.map((c) => c.track)).not.toContain('beta');
+    await expect(getPlayChannel(app.id, 'beta')).rejects.toThrow(/Open testing holds no release/);
+    await expect(previewPromote({ storeAppId: app.id, versionCode: '336', track: 'beta' })).rejects.toThrow(/Open testing holds no release/);
+    const spy = vi.spyOn(registry.google(account), 'promote');
+    await expect(promoteToTrack(actor, { storeAppId: app.id, versionCode: '336', track: 'beta', expectSuperseded: [] })).rejects.toThrow(
+      /Open testing holds no release/,
+    );
+    expect(spy).not.toHaveBeenCalled();
+    expect(last()).toMatchObject({ action: 'google.track.promote', outcome: 'error', errorKind: 'guard' });
+  });
+
+  it('keeps managing open testing that holds a release, and an empty closed or internal track', async () => {
+    const app = await addApp(FIXTURE_IDS.google.tickets, 'Tickets');
+    expect((await getPlayChannel(app.id, 'beta')).kind).toBe('open');
+    const alpha = track(FIXTURE_IDS.google.tickets, 'alpha');
+    const g = mockWorld().google[FIXTURE_IDS.google.tickets];
+    if (!alpha || !g) throw new Error('fixture missing');
+    alpha.releases = [];
+    g.summaries.alpha = [];
+    await refreshApp(app.id, 'schedule');
+    expect((await getPlayChannel(app.id, 'alpha')).releases).toEqual([]);
+  });
+});

@@ -1,6 +1,7 @@
 # v2 rework: six primary functions
 
-Status: design of 2026-12-06, not built. Scope: `BRIEF.md` "Amendment 2026-12-06" (binding). Inputs: the code gap
+Status: design of 2026-12-06, **built** on 2026-12-06 (as-built notes and deviations: `ARCHITECTURE.md` §13, and the
+"As built" paragraphs in §4.5, §4.6 and §4.8 below). Scope: `BRIEF.md` "Amendment 2026-12-06" (binding). Inputs: the code gap
 analysis and the store-API feasibility check (App Store Connect OpenAPI 4.6.1, androidpublisher v3 discovery
 revision 20261203). Where this doc and the code disagree, the code is the truth and this doc is the change request.
 Everything already built (usage stats, backup, audit log, health, icons, advanced release controls) stays.
@@ -50,7 +51,9 @@ Existing routes:
   both stores linked it adds an Apple | Google toggle that links to the sibling path. The layout renders no `<h1>`.
 - Dashboard channel rows link with `channelHref(productId, row)`: production → `/production/<store>`, group →
   `/channels/apple/<groupId>`, track → `/channels/google/<track>`. Attention chips keep `entryHref`, retargeted to
-  the same routes.
+  the same routes. As built: an Apple build entry carries `refs.groupId` (an external group that holds the build
+  first, else an internal one) and links to `/channels/apple/<groupId>`; without it (a build in no group, or a
+  snapshot written before the field existed) the link is the channel list, with no fragment.
 
 ### 1.3 Components
 
@@ -343,7 +346,7 @@ Rows emitted:
 | Store | Rows, in order |
 |---|---|
 | Apple | `Production`; then every beta group: internal groups by name, then external groups by name |
-| Google | `production`; the internal track (`internal` or `qa`; when the API returned **both**, two rows named `Internal testing · internal` and `Internal testing · qa`); every closed track by name; `beta` (open) **only when it has a release or a summary**; names containing `:` (form factor) never |
+| Google | `production`; the internal track (`internal` or `qa`; when the API returned **both**, two rows named `Internal testing · internal` and `Internal testing · qa`); every closed track by name; `beta` (open) **only when it has a release or a summary** (as built, the same rule guards the channel page and sending a build: `unusedOpenTrackRefusal`, "Open testing holds no release…"); names containing `:` (form factor) never |
 
 Google track names are the union of `state.tracks` and `Object.keys(state.summaries)`, exactly as `trackNames()`
 in `classify-google.ts` builds it (a release in review on a track that `tracks.list` did not return keeps its
@@ -389,6 +392,7 @@ TestFlight build in a group (`testflightBuildSlot`). External groups read `exter
 
 | Condition | ChannelState | Hint |
 |---|---|---|
+| `expired`, or state `EXPIRED` (as built; row selection never sees one, the group page shows the badge "Expired") | `needs_action` | Expired |
 | `processingState = PROCESSING` or state `PROCESSING` | `processing` | |
 | external `IN_BETA_TESTING`, `READY_FOR_BETA_TESTING`, `BETA_APPROVED` | `available` | |
 | internal `IN_BETA_TESTING`, `READY_FOR_BETA_TESTING` | `available` | |
@@ -687,7 +691,9 @@ export function runAccountAction<S extends Store, T>(spec: AccountActionSpec<S, 
 ```
 `runAccountAction` (the account-level counterpart of `runStoreAction`, ADR-0027): restore lock check → load the
 `store_accounts` row (GuardError "Store account not found") → store must match → actor must be admin → `check`.
-A failure up to here is one finished audit row (`recordAudit`, kind `guard` or the StoreError kind). Then
+A failure up to here is one finished audit row (`recordAudit`, kind `guard` or the StoreError kind). As built: the
+Play user services read the Developer ID inside `check`, from the loaded account, so "Enter the Developer ID on the
+account page first" is such an audited refusal and comes after the store and admin checks. Then
 `withAudit` pending-first (`storeAccountId` set, `storeAppId` and `productId` null, `store` set) → `run` →
 finalize. Afterwards `health.usersAccess` is written: `{ status: 'ok', at }` on success, `{ status: 'forbidden', at }`
 on a `permission` StoreError (also from `check`). There is no `refreshApp`: store users are never snapshotted.
@@ -785,7 +791,8 @@ export function setPublicLink(actor: Actor, input: { storeAppId: string; groupId
 - Read cost (the full inventory is up to 5 pages of 200 builds with five includes): the channel detail page reads
   `listBuilds(appId, { groupId })` (only the group's builds) and loads the "Send a build" picker from
   `listBuilds(appId, { maxPages: 1 })` (newest 200); `sendBuildToGroup` checks on `listBuilds(appId, { maxPages: 1 })`
-  (a build older than the newest 200 → GuardError "Build not found among the newest 200: use the Builds page");
+  (a build older than the newest 200 → GuardError "Build not found among the newest 200 uploads: an older build
+  has to be added in App Store Connect"; the Builds page has no send action, so the text does not point there);
   `addTesters` and `setPublicLink` read only `listBetaGroups(appId)`. The unfiltered five-page inventory is used
   only by the builds page and the expire guard (§4.7).
 - `channels/apple/actions.ts` re-exposes **every** action of the old `P/apple/actions.ts`, so nothing is lost when
@@ -793,6 +800,19 @@ export function setPublicLink(actor: Actor, input: { storeAppId: string; groupId
   `submitBetaReviewAction`, `declareEncryptionAction`, add testers (was `addTesterAction`), `removeTesterAction`,
   plus the public-link action. Its test file covers the zod and role cases that `P/actions.test.ts` holds today
   for tester add and export compliance.
+- As built, the guard source of the re-exposed row actions is the read the page shows, never `readAppState` (the
+  sync read holds only the newest unexpired PROCESSING / VALID builds, 50 to 150): `removeBuildFromGroup` checks on
+  `listBuilds(appId, { groupId })` (any age, expired or not); `submitBetaReview` and `declareEncryption` take an
+  optional `groupId` (posted by the group page) and look the build up in `listBuilds(appId, { groupId })` first,
+  then in `listBuilds(appId, { maxPages: 1 })`; not found → GuardError "Build not found among the newest 200 builds
+  or in this TestFlight group". `encryptionConfirmToken` reads the build number from the snapshot and falls back to
+  the same fresh read. The audit target and `version` / `buildNumber` params are named from the fresh build
+  (`runStoreAction` resolves a function target again after `check`).
+- As built, `removeTester` takes no email from the caller: `check` reads `listBetaGroups` and `listGroupTesters`,
+  refuses a tester that is not in the group ("This tester is not in this group") and names the audit target from
+  the store's tester (the tester id when it has no email: joined by public link).
+- As built, the 24 h Beta App Review count behind `betaReviewWarnings` counts successful
+  `apple.tf.beta_review_submit` rows **and** `apple.tf.build_add` rows whose progress shows `submitBetaReview` done.
 - `sendBuildToGroup` (replaces `addBuildToGroup` in the UI): one `runStoreAction`, audit `apple.tf.build_add`.
   `check`: locate build and group; `groupSendRefusal(build, group, inventory.builds)` (includes the external-group
   refusals for rejected / missing-compliance / processing-exception builds and the one-build-per-version rule,
@@ -815,7 +835,8 @@ export function setPublicLink(actor: Actor, input: { storeAppId: string; groupId
   `publicLinkRefusal`. UI per external group: link in a `CopyField` (when enabled), Enable / Disable (disable is C1:
   "the current link stops working"), limit form (number 1..10000, "No limit" clears `limitEnabled`).
 - Channel detail page: header (group, internal/external, all-builds badge, `ChannelStateBadge`), builds in the
-  group with state (`testflightBuildSlot(build, group)`, §3.1) and Remove, "Send a build" picker (the newest 200 builds; ineligible disabled with reason),
+  group with state (`testflightBuildSlot(build, group)`, §3.1) and Remove (an expired build that is still assigned
+  stays listed, badge "Expired", and can be removed), "Send a build" picker (the newest 200 builds; ineligible disabled with reason),
   public link card, testers table + add form. Public-link testers have no email: shown as "Joined by public link",
   removable by id. All-builds groups: no send/remove controls.
 

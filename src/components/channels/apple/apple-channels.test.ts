@@ -72,6 +72,20 @@ describe('GroupBuilds', () => {
     expect(out).toContain('Declare: uses encryption');
     expect(out).not.toContain('Submit for beta review');
   });
+  it('shows an expired build as Expired (not as an unknown state) and still offers Remove', () => {
+    const b = aBuild({ id: 'b3', groupIds: ['g1'], expired: true, internalState: 'EXPIRED', externalState: 'EXPIRED' });
+    const out = html(h(GroupBuilds, { storeAppId: 's1', group, builds: [{ ...entry(b), expired: true }], now: NOW }));
+    expect(out).toContain('>Expired<');
+    expect(out).not.toContain('Unknown state');
+    expect(out).not.toContain('Needs action');
+    expect(out).toContain('>Remove<');
+    expect(testflightBuildSlot(b, group).hint).toBe('Expired');
+  });
+  it('posts the group with the review and export compliance forms (builds older than the newest 200 are found by it)', () => {
+    const b = aBuild({ id: 'b2', groupIds: ['g1'], externalState: 'MISSING_EXPORT_COMPLIANCE', usesNonExemptEncryption: null });
+    const out = html(h(GroupBuilds, { storeAppId: 's1', group, builds: [entry(), entry(b)], now: NOW }));
+    expect(out.match(/name="groupId" value="g1"/g)?.length).toBe(5); // 2 x Remove, Submit, 2 x Declare
+  });
   it('has no Remove for an all-builds group and an empty state without builds', () => {
     const all = aGroup({ id: 'g1', hasAccessToAllBuilds: true });
     const b = aBuild({ groupIds: [], externalState: 'IN_BETA_TESTING' });

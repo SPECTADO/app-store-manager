@@ -97,7 +97,7 @@ describe('flow 2: TestFlight', () => {
     const added = (await listGroupTesters(id, publicGroup)).find((t) => t.email === 'new.tester@example.com');
     expect(added).toBeTruthy();
 
-    await removeTester(member, { storeAppId: id, groupId: publicGroup, testerId: added?.id ?? '', email: added?.email ?? '' });
+    await removeTester(member, { storeAppId: id, groupId: publicGroup, testerId: added?.id ?? '' });
     expect((await listGroupTesters(id, publicGroup)).some((t) => t.email === 'new.tester@example.com')).toBe(false);
 
     const before = storeCalls(flow.world, 'apple', 'addTester');

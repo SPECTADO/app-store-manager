@@ -47,7 +47,7 @@ export function TestersPanel({
                       title={`Remove ${t.email ?? 'tester'}`}
                       confirmLabel="Remove"
                       confirmVariant="danger"
-                      fields={{ storeAppId, groupId: group.id, testerId: t.id, email: t.email ?? '' }}
+                      fields={{ storeAppId, groupId: group.id, testerId: t.id }}
                     >
                       <p>
                         Removes <strong>{t.email ?? 'this tester'}</strong> from the group <strong>{group.name}</strong> only. The
