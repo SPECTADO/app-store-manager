@@ -1,6 +1,6 @@
 # Domain model
 
-Status: built 2026-10-13 (design of 2026-10-12; see "As built" at the end for deviations). Pure types live in `src/lib/domain/types.ts`; classification in
+Status: built 2026-10-13 (design of 2026-10-12; see "As built" at the end for deviations). **v2 rework built 2026-12-06: §8 adds the channel model and supersedes the dashboard contract of §2 (buckets stay only for attention); see [v2-rework.md](v2-rework.md).** Pure types live in `src/lib/domain/types.ts`; classification in
 `src/lib/domain/classify-apple.ts` and `classify-google.ts`; release stages in `src/lib/domain/release-stage.ts`;
 planners in `src/lib/domain/plan-apple-draft.ts` and `src/lib/stores/google/plan-track-update.ts`.
 `src/lib/domain` does no I/O: no DB, no fetch, no `Date.now()` (time is a parameter). Store-normalized input
@@ -57,14 +57,18 @@ interface SnapshotEntry {
           track?: string; versionCodes?: string[] };   // deep links to the screen that resolves the entry
 }
 ```
-Dashboard per product per store (`src/lib/domain/dashboard.ts`): `live[]` (current + rolling_out),
+**v2:** the dashboard no longer shows these buckets; it shows one row per channel (§8). Entries, `stage` and the
+`attention` count keep their meaning. The deprecated bucket fields (`live`, `publicTesting`, `privateTesting`,
+`pendingReview`) of the v1 aggregation were removed from `DashboardCell` once the screens moved to `channels`.
+
+v1 aggregation per product per store (`src/lib/domain/dashboard.ts`): `live[]` (current + rolling_out),
 `publicTesting` (newest), `privateTesting` (newest, plus a count of channels), `pendingReview[]`,
 `needsAction[]`, `rejected[]`, `attention = needsAction.length + rejected.length`.
 
 ## 3. Apple mapping (exact)
 
-Input: `AppleAppState` = versions (iOS, all states, up to 20 newest), builds (valid, unexpired, up to 50
-newest) and groups. The state field is `appVersionState`. If it is null, use the deprecated `appStoreState`,
+Input: `AppleAppState` = versions (iOS, all states, up to 20 newest), builds (PROCESSING and VALID since v2,
+unexpired, up to 50 newest) and groups. The state field is `appVersionState`. If it is null, use the deprecated `appStoreState`,
 mapping `READY_FOR_SALE` and `PREORDER_READY_FOR_SALE` to `READY_FOR_DISTRIBUTION` and
 `PROCESSING_FOR_APP_STORE` to `PROCESSING_FOR_DISTRIBUTION` (equivalence UNCONFIRMED). Other names pass through
 unchanged. Versions are sorted by `createdDate` descending (the API does not document an order).
@@ -293,3 +297,99 @@ is reachable only through the release wizard. Commits use ERROR_IF_IN_REVIEW lik
   status, labels, present) take time as a parameter; a grep guard forbids `Date.now`/`new Date()` there.
 - **SystemActor** (`domain/types.ts`): the scheduler as an audit actor (`userId null`, email
   `system (scheduler)`), used only for the ADR-0019 setup call.
+
+## 8. v2 rework (2026-12-06; [v2-rework.md](v2-rework.md) §3, ADR-0024, ADR-0026)
+
+Terms: a **channel** is production, one TestFlight beta group or one Play track. A **store user** is a user of
+the App Store Connect team or of the Play Console developer account; a **tool user** is a login of this app.
+
+### 8.1 Channel model (`channels.ts`, schema 2)
+```ts
+type ChannelState = 'available' | 'in_review' | 'waiting_for_review' | 'rejected' | 'rolling_out' | 'halted'
+                  | 'approved' | 'processing' | 'needs_action' | 'empty';
+interface ChannelSlot { version; build; state; rawState; rollout?; hint?; since?; quiet?: true; refs }
+interface ChannelRow { key; store; kind; name; state; current: ChannelSlot | null; next: ChannelSlot | null;
+                       groupId?; track?; publicLink?; allBuilds? }
+```
+`StoreSnapshot.channels` is optional (`SNAPSHOT_SCHEMA = 2`; readers use `snapshot.channels ?? []`). Labels and
+tones: Available green, In review blue, Waiting for review blue, Rejected red, Rolling out blue, Halted amber,
+Approved amber, Processing gray, Needs action amber, Empty gray. A plain draft is a slot with `quiet: true`: shown
+gray as "Draft", not counted as attention. `PENDING_DEVELOPER_RELEASE` is `approved` in the row and stays a
+`needs_action` entry. Invariant (tested in `dashboard.test.ts`): every slot in state `rejected`, or `needs_action`
+without `quiet`, belongs to a cell with `attention > 0`.
+
+Row selection (every channel): order the items newest first; `L` = the newest item that is `available`,
+`rolling_out` or `halted`. (1) `L` is rolling out or halted and an older `available` item exists: `current` = the
+newest older `available` item, `next` = `L`. (2) Otherwise `current = L`, `next` = the newest item newer than `L`
+in another state. (3) No `L`: `current` = the newest item. (4) No items: `current = null`, state `empty`. The row
+state is `next.state` when `next` is rolling out or halted, else `current.state`.
+
+Rows: Apple = `Production`, then internal groups by name, then external groups by name. Google = `production`,
+the internal track (two rows when the API returns both `internal` and `qa`), every closed track by name, `beta`
+only when it has a release or summary; form-factor tracks (names with `:`) never. Items: Apple production = live,
+pending and, during an ACTIVE/PAUSED phased release, the previous version; a TestFlight group = unexpired
+PROCESSING/VALID builds in the group (or all builds for an internal all-builds group); a Play track = joined
+releases and summaries.
+
+### 8.2 State mapping (anything not listed is `needs_action`, hint `Unknown state <raw>`)
+Apple production: READY_FOR_DISTRIBUTION is `available` (phased ACTIVE `rolling_out`, PAUSED `halted`);
+WAITING_FOR_REVIEW `waiting_for_review`; IN_REVIEW and WAITING_FOR_EXPORT_COMPLIANCE `in_review`;
+PENDING_DEVELOPER_RELEASE and PENDING_APPLE_RELEASE `approved`; PROCESSING_FOR_DISTRIBUTION `processing`;
+REJECTED, METADATA_REJECTED, INVALID_BINARY `rejected`; READY_FOR_REVIEW, DEVELOPER_REJECTED, ACCEPTED, the
+removed-from-sale states and PENDING_CONTRACT `needs_action`; PREPARE_FOR_SUBMISSION with a build `needs_action`
+and `quiet` ("Draft").
+
+TestFlight build in a group: external groups read `externalState`, internal groups `internalState`. For an
+external group whose `externalState` is null or READY_FOR_BETA_SUBMISSION, `betaReview.state` decides
+(`effectiveExternalState`). First match: PROCESSING `processing`; IN_BETA_TESTING, READY_FOR_BETA_TESTING (and
+BETA_APPROVED external) `available`; WAITING_FOR_BETA_REVIEW `waiting_for_review`; IN_BETA_REVIEW and
+IN_EXPORT_COMPLIANCE_REVIEW `in_review`; BETA_REJECTED `rejected`; READY_FOR_BETA_SUBMISSION,
+MISSING_EXPORT_COMPLIANCE, PROCESSING_EXCEPTION and a null state `needs_action` with a hint.
+
+Play release (`playPhase`): completed `available`; inProgress `rolling_out`; halted `halted`; in review
+`in_review`; approved-unpublished `approved`; not approved `rejected`; not sent `needs_action`; draft
+`needs_action` and `quiet`; unknown `needs_action`. Google never yields `waiting_for_review` or `processing`.
+
+### 8.3 Build usage and guards (`build-usage.ts`; ADR-0024)
+- `BuildListState`: processing, valid, invalid, failed, expired (expired wins).
+- `versionRole(state)` fails closed: live = READY_FOR_DISTRIBUTION and the removed-from-sale states; in_review =
+  WAITING_FOR_REVIEW, IN_REVIEW, WAITING_FOR_EXPORT_COMPLIANCE, READY_FOR_REVIEW, the three rejected states and
+  ACCEPTED; approved = PENDING_DEVELOPER_RELEASE, PENDING_APPLE_RELEASE, PROCESSING_FOR_DISTRIBUTION; editable =
+  PREPARE_FOR_SUBMISSION, DEVELOPER_REJECTED; past = REPLACED_WITH_NEW_VERSION; anything else unknown.
+- `protectedBuilds(versions)` is a second, independent source (the versions of `getReleaseContext`): the builds
+  of live, in-review, approved and unknown-state versions, and of the previous version during a phased release.
+  A build is protected when **either** source says so.
+- `allowedExpire`, first match: already expired; not processed (only VALID builds can be expired); protected;
+  live version; version in review or approved; unknown version state; a use as `beta_review` (Beta App Review
+  blocks). Otherwise allowed, with one `confirmReasons` line per group use and per editable version. A build with
+  confirm reasons is expired only when its id is in the request's `confirmInUseIds`.
+- Not detected: builds assigned to individual testers (not through a group); the dialog says "Testers lose access
+  to these builds".
+- `playBuildRows`: bundles and APKs with the tracks that carry them; Play has no upload date.
+
+### 8.4 One-step send and channel guards (`release-stage.ts`, `play-candidates.ts`)
+- Apple: `sendToReviewRefusal(stage)`; `appleSendEligibility(build, versions)` (expired, processing, invalid,
+  internal-only, no marketing version, used by another version, version already used). The version string is
+  always the build's marketing version. `allowedAppleActions` keeps `saveDraft` and `submitForReview`.
+- Google: `playSendEligibility` (not newer than the live release; already rolling out).
+- Channels: `groupSendRefusal` (external-group refusals; one build per version in Beta App Review),
+  `needsBetaReview` (external group and READY_FOR_BETA_SUBMISSION and no review in flight), `publicLinkRefusal`
+  (internal groups have no link; limit 1 to 10,000). `TestFlightBuildAction` has no `addTester` / `removeTester`.
+
+### 8.5 Store-user rules (`store-users.ts`; ADR-0025)
+- Apple: `APPLE_ASSIGNABLE_ROLES` (all but ACCOUNT_HOLDER), `APPLE_LIMITABLE_ROLES` (APP_MANAGER, DEVELOPER,
+  MARKETING, SALES, CUSTOMER_SUPPORT). `appleUserRefusal` blocks the Account Holder. `appleRolesRefusal` refuses
+  empty or unassignable roles, limited app access with any role outside the limitable list, with provisioning, or
+  with an empty app list.
+- Google: `PLAY_DEVELOPER_PERMISSIONS` and `PLAY_APP_PERMISSIONS` (copied from the discovery document, asserted
+  against a fixture; deprecated values shown, never newly ticked; unknown values preserved).
+  `playUserRefusal` blocks `partial` users (the owner) and the tool's own service account: remove, dropping
+  `CAN_MANAGE_PERMISSIONS_GLOBAL`, and every grant operation ("This would lock the tool out").
+- Apple self-lockout: the Account Holder is blocked and always keeps admin rights, so no last-Admin guard exists.
+  The tool cannot tell which team user owns an individual key, so it warns in the dialogs and requires a team key.
+- `STORE_USER_SETUP[store]` holds the setup-hint text for a 403 (security.md §16).
+
+### 8.6 Reclassify compatibility (ADR-0012)
+`reclassify` maps stored groups to carry the three public-link fields with defaults (`null`, `false`, `null`)
+before classifying; a schema-1 row gains `channels` on boot. `isGroup` stays tolerant. The link fields become real
+on the next sync.

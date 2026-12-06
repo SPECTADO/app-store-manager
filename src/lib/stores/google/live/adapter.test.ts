@@ -7,6 +7,7 @@ import inReview from '../../__fixtures__/google/error-changes-already-in-review.
 import editNotFound from '../../__fixtures__/google/error-edit-not-found.json';
 import forbidden from '../../__fixtures__/google/error-forbidden.json';
 import invalidArgument from '../../__fixtures__/google/error-invalid-argument.json';
+import apks from '../../__fixtures__/google/apks.json';
 import bundles from '../../__fixtures__/google/bundles.json';
 import details from '../../__fixtures__/google/details.json';
 import editInsert from '../../__fixtures__/google/edit-insert.json';
@@ -214,11 +215,12 @@ describe('LIVE GoogleStore (store-adapter.md §2.1)', () => {
   });
 
   describe('getReleaseContext / getTrackTesters', () => {
-    it('E{ tracks, bundles, listings, details } then releases.list for production', async () => {
+    it('E{ tracks, bundles, apks, listings, details } then releases.list for production', async () => {
       const { ff, store } = setup([
         r.insert(),
         r.get('tracks', tracksList),
         r.get('bundles', bundles),
+        r.get('apks', apks),
         r.get('listings', listings),
         r.get('details', details),
         r.del(),
@@ -230,6 +232,7 @@ describe('LIVE GoogleStore (store-adapter.md §2.1)', () => {
         { versionCode: '320', sha256: bundles.bundles[0]?.sha256 },
         { versionCode: '336', sha256: bundles.bundles[1]?.sha256 },
       ]);
+      expect(rc.apks).toEqual([{ versionCode: '300', sha256: apks.apks[0]?.binary.sha256 }]);
       expect(rc.languages).toEqual(['en-US', 'cs-CZ']);
       expect(rc.defaultLanguage).toBe('en-US');
       expect(rc.tracks).toHaveLength(6);

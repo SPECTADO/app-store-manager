@@ -12,7 +12,13 @@ const DRIZZLE = path.resolve(__dirname, '../../drizzle');
 describe('migration 0001 (usage stats, stats.md §2)', () => {
   it('adds exactly 2 tables, their 2 indexes and 1 column', () => {
     const files = readdirSync(DRIZZLE).filter((f) => f.endsWith('.sql')).sort();
-    expect(files).toEqual(['0000_init.sql', '0001_usage_stats.sql', '0002_app_icons.sql', '0003_backup_target.sql']);
+    expect(files).toEqual([
+      '0000_init.sql',
+      '0001_usage_stats.sql',
+      '0002_app_icons.sql',
+      '0003_backup_target.sql',
+      '0004_v2_rework.sql',
+    ]);
     const statements = readFileSync(path.join(DRIZZLE, '0001_usage_stats.sql'), 'utf8')
       .split('--> statement-breakpoint')
       .map((s) => s.trim())
@@ -36,6 +42,7 @@ describe('migration 0001 (usage stats, stats.md §2)', () => {
       [1, '0001_usage_stats'],
       [2, '0002_app_icons'],
       [3, '0003_backup_target'],
+      [4, '0004_v2_rework'],
     ]);
     expect(journal.entries[1]!.when).toBeGreaterThan(journal.entries[0]!.when);
     expect(journal.entries[2]!.when).toBeGreaterThan(journal.entries[1]!.when);
@@ -44,6 +51,8 @@ describe('migration 0001 (usage stats, stats.md §2)', () => {
     expect(journal.entries[3]!.when).toBeGreaterThan(journal.entries[2]!.when);
     expect(snap('0002').prevId).toBe(snap('0001').id);
     expect(snap('0003').prevId).toBe(snap('0002').id);
+    expect(journal.entries[4]!.when).toBeGreaterThan(journal.entries[3]!.when);
+    expect(snap('0004').prevId).toBe(snap('0003').id);
   });
 });
 

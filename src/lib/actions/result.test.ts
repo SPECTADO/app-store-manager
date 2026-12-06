@@ -10,6 +10,15 @@ describe('ActionResult helpers', () => {
     expect(idleResult).toEqual({ ok: true, message: '' });
   });
 
+  it('ok result carries optional per-item results of a batch action', () => {
+    const items = [
+      { label: '3.2.0 (360)', status: 'ok' },
+      { label: '3.2.0 (400)', status: 'refused', message: 'Build of the live version 3.2.0' },
+    ];
+    expect(okResult('1 of 2 builds expired', items)).toEqual({ ok: true, message: '1 of 2 builds expired', items });
+    expect(okResult('Saved')).not.toHaveProperty('items');
+  });
+
   it('fromZod collects field errors', () => {
     const schema = z.object({ email: z.email(), confirm: z.literal('com.acme.tickets') });
     const parsed = schema.safeParse({ email: 'nope', confirm: 'x' });

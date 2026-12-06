@@ -1,0 +1,19 @@
+{
+  "data": {
+    "type": "betaGroups",
+    "id": "bg-public",
+    "attributes": {
+      "name": "Public Beta",
+      "isInternalGroup": false,
+      "hasAccessToAllBuilds": false,
+      "publicLinkEnabled": true,
+      "publicLink": "https://testflight.apple.com/join/AbCdEf12",
+      "publicLinkId": "AbCdEf12",
+      "publicLinkLimitEnabled": true,
+      "publicLinkLimit": 250
+    }
+  },
+  "links": {
+    "self": "https://api.appstoreconnect.apple.com/v1/betaGroups/bg-public"
+  }
+}

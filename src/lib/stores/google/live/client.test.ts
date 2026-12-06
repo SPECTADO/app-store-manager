@@ -155,4 +155,28 @@ describe('Play client: requests', () => {
     ).rejects.toMatchObject({ kind: 'transient' });
     ff.assertDone();
   });
+
+  it('PATCH carries its body and query, and is never retried', async () => {
+    const ff = createFakeFetch([
+      {
+        method: 'PATCH',
+        path: `${API}developers/1/users/a%40b.example`,
+        query: { updateMask: 'developerAccountPermissions' },
+        body: { developerAccountPermissions: ['X'] },
+        reply: { status: 503, json: { error: { code: 503, status: 'UNAVAILABLE', message: 'later' } } },
+      },
+    ]);
+    const client = createPlayClient({ credentials: creds, fetch: ff.fetch, tokenProvider: async () => 'tok', sleep: noSleep });
+    await expect(
+      client.request('updateDeveloperUser', {
+        method: 'PATCH',
+        path: `developers/1/users/${seg('a@b.example')}`,
+        pathTemplate: 'developers/{developer}/users/{email}',
+        query: { updateMask: 'developerAccountPermissions' },
+        body: { developerAccountPermissions: ['X'] },
+      }),
+    ).rejects.toMatchObject({ kind: 'transient' });
+    ff.assertDone();
+    expect(ff.calls).toHaveLength(1);
+  });
 });

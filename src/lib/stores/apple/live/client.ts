@@ -21,7 +21,10 @@ export const JWT_REMINT_BEFORE_S = 2 * 60;
 // ── JSON:API ───────────────────────────────────────────────────────────────────────────────────────────────
 
 const linkageSchema = z.object({ type: z.string(), id: z.string() });
-const relationshipSchema = z.object({ data: z.union([linkageSchema, z.array(linkageSchema), z.null()]).optional() });
+const relationshipSchema = z.object({
+  data: z.union([linkageSchema, z.array(linkageSchema), z.null()]).optional(),
+  meta: z.object({ paging: z.object({ total: z.number().optional() }).nullish() }).nullish(),
+});
 
 export const resourceSchema = z.object({
   type: z.string(),
@@ -65,6 +68,11 @@ export function relId(r: Resource, name: string): string | null {
 export function relIds(r: Resource, name: string): string[] {
   const data = r.relationships?.[name]?.data;
   return Array.isArray(data) ? data.map((d) => d.id) : [];
+}
+
+/** Total of a to-many relationship as Apple reports it (`meta.paging.total`), or null when it does not say. */
+export function relTotal(r: Resource, name: string): number | null {
+  return r.relationships?.[name]?.meta?.paging?.total ?? null;
 }
 
 /** Index of included resources by `type:id`. */

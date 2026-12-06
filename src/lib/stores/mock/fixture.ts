@@ -6,12 +6,22 @@ import type {
   AppleBuild,
   AppleLocalization,
   AppleSubmission,
+  AppleTeamInvitation,
+  AppleTeamUser,
   AppleTester,
+  AppleUserRole,
   AppleVersion,
   ApplePhasedRelease,
 } from '@/lib/stores/apple/types';
 import type { StoreErrorKind, StoreName } from '@/lib/stores/errors';
-import type { PlayReleaseSummary, PlayStatus, PlayTrack, PlayTrackRelease } from '@/lib/stores/google/types';
+import type {
+  PlayDeveloperUser,
+  PlayReleaseSummary,
+  PlayStatus,
+  PlayTrack,
+  PlayTrackRelease,
+} from '@/lib/stores/google/types';
+import { MOCK_GOOGLE_CLIENT_EMAIL } from './credentials';
 
 /**
  * Seeded raw store state for MOCK mode (store-adapter.md §5). Raw state only: no buckets, stages or labels.
@@ -26,8 +36,6 @@ export interface MockAppleApp {
   builds: AppleBuild[];
   groups: AppleBetaGroup[];
   testers: Record<string /* groupId */, AppleTester[]>;
-  /** App Store Connect usernames (emails) that may join internal groups */
-  ascUsers: string[];
   submissions: AppleSubmission[];
   localizations: Record<string /* versionId */, AppleLocalization[]>;
   betaInfoComplete: boolean;
@@ -39,6 +47,8 @@ export interface MockGoogleApp {
   summaries: Record<string /* track */, PlayReleaseSummary[]>;
   /** uploaded versionCodes (a bundle may be on no track) */
   bundles: string[];
+  /** uploaded APK versionCodes (design v2-rework §2.5) */
+  apks: string[];
   languages: string[];
   testers: Record<string /* track */, string[]>;
   managedPublishing: boolean;
@@ -83,11 +93,33 @@ export interface MockStatsSeed {
   google: Record<string /* packageName */, MockGoogleStats>;
 }
 
+/**
+ * The App Store Connect team of every mock Apple account (design v2-rework §2.5; the world is not account-scoped).
+ * An App Store Connect user of an app = a team user with `allAppsVisible` or the app in `visibleApps`.
+ */
+export interface MockAppleTeam {
+  /** false → every team-user method answers 403 FORBIDDEN_ERROR (a key without the Admin role) */
+  canManageUsers: boolean;
+  users: AppleTeamUser[];
+  invitations: AppleTeamInvitation[];
+}
+
+/** The Play developer account of every mock Google account (design v2-rework §2.5). */
+export interface MockPlayDeveloper {
+  developerId: string;
+  /** false → every developer-user method answers permission (no "Admin (all permissions)") */
+  canManageUsers: boolean;
+  users: PlayDeveloperUser[];
+}
+
 export interface MockSeed {
   apple: Record<string /* appId */, MockAppleApp>;
   google: Record<string /* packageName */, MockGoogleApp>;
   /** usage stats (docs/design/stats.md §8) */
   stats: MockStatsSeed;
+  /** store-account users (design v2-rework §2.5, ADR-0025) */
+  appleTeam: MockAppleTeam;
+  playDeveloper: MockPlayDeveloper;
 }
 
 export interface MockScheduledTransition {
@@ -144,6 +176,8 @@ export const FIXTURE_IDS = {
     ticketsTeamAllBuilds: 'bg-t-team',
     ticketsQa: 'bg-t-qa',
   },
+  /** the Developer ID of the mock Play developer account (entered by an admin; not stored on the seeded account) */
+  googleDeveloperId: '4700000000000000001',
 } as const;
 
 /** Mock credentials that the mock adapters reject with `auth` (store-adapter.md §5). */
@@ -206,7 +240,18 @@ function build(
 }
 
 function group(id: string, name: string, isInternal: boolean, extra: Partial<AppleBetaGroup> = {}): AppleBetaGroup {
-  return { id, name, isInternal, hasAccessToAllBuilds: false, publicLinkEnabled: false, publicLink: null, ...extra };
+  return {
+    id,
+    name,
+    isInternal,
+    hasAccessToAllBuilds: false,
+    publicLinkEnabled: false,
+    publicLink: null,
+    publicLinkId: null,
+    publicLinkLimitEnabled: false,
+    publicLinkLimit: null,
+    ...extra,
+  };
 }
 
 function tester(id: string, email: string, firstName: string, lastName: string, state = 'ACCEPTED'): AppleTester {
@@ -252,7 +297,11 @@ function withExpiry(b: AppleBuild): AppleBuild {
 
 // ── Apple apps ─────────────────────────────────────────────────────────────────────────────────────────────
 
-/** Live 3.2.0 phased ACTIVE day 3 over 3.1.4; external 3.3.0 (415); internal 3.3.1 (420) via an all-builds group; draft 3.3.1. */
+/**
+ * Live 3.2.0 phased ACTIVE day 3 over 3.1.4; external 3.3.0 (415); internal 3.3.1 (420) via an all-builds group; draft
+ * 3.3.1. Inventory-only builds (design v2-rework §2.5): 430 PROCESSING (newest), 418 INTERNAL_ONLY, 360 expired,
+ * 355 INVALID. The public group has a link with a limit of 500.
+ */
 function acmeTickets(): MockAppleApp {
   const id = FIXTURE_IDS.apple.tickets;
   return {
@@ -265,6 +314,12 @@ function acmeTickets(): MockAppleApp {
       version('asv-t-314', '3.1.4', 'REPLACED_WITH_NEW_VERSION', day('08-01'), { id: 'b-t-380', number: '380' }),
     ],
     builds: [
+      build('b-t-430', '430', '3.4.0', day('10-12', '08:00:00'), {
+        processingState: 'PROCESSING',
+        usesNonExemptEncryption: null,
+        internalState: 'PROCESSING',
+        externalState: 'PROCESSING',
+      }),
       build('b-t-420', '420', '3.3.1', day('10-10', '08:00:00'), {
         internalState: 'IN_BETA_TESTING',
         externalState: 'READY_FOR_BETA_SUBMISSION',
@@ -275,15 +330,34 @@ function acmeTickets(): MockAppleApp {
         betaReview: { state: 'APPROVED', submittedDate: day('10-05', '09:00:00') },
         groupIds: ['bg-t-public', 'bg-t-qa'],
       }),
+      build('b-t-418', '418', '3.3.1', day('10-07', '08:00:00'), {
+        audience: 'INTERNAL_ONLY',
+        internalState: 'IN_BETA_TESTING',
+        externalState: null,
+      }),
       build('b-t-400', '400', '3.2.0', day('09-19', '08:00:00'), {
         externalState: 'BETA_APPROVED',
         betaReview: { state: 'APPROVED', submittedDate: day('09-19', '09:00:00') },
+      }),
+      build('b-t-360', '360', '3.1.0', day('06-20', '08:00:00'), {
+        expired: true,
+        internalState: 'EXPIRED',
+        externalState: 'EXPIRED',
+      }),
+      build('b-t-355', '355', '3.1.0', day('06-18', '08:00:00'), {
+        processingState: 'INVALID',
+        usesNonExemptEncryption: null,
+        internalState: 'PROCESSING_EXCEPTION',
+        externalState: 'PROCESSING_EXCEPTION',
       }),
     ].map(withExpiry),
     groups: [
       group('bg-t-public', 'Public Beta', false, {
         publicLinkEnabled: true,
         publicLink: 'https://testflight.apple.com/join/MOCKTIX1',
+        publicLinkId: 'MOCKTIX1',
+        publicLinkLimitEnabled: true,
+        publicLinkLimit: 500,
       }),
       group('bg-t-team', 'Acme Team', true, { hasAccessToAllBuilds: true }),
       group('bg-t-qa', 'QA', true),
@@ -293,7 +367,6 @@ function acmeTickets(): MockAppleApp {
       'bg-t-team': [tester('bt-3', 'carol@acme.example', 'Carol', 'Dev')],
       'bg-t-qa': [tester('bt-4', 'bob@acme.example', 'Bob', 'QA')],
     },
-    ascUsers: ['bob@acme.example', 'carol@acme.example', 'dave@acme.example'],
     submissions: [],
     localizations: {
       'asv-t-331': [
@@ -334,7 +407,6 @@ function acmeScanner(): MockAppleApp {
       'bg-s-ext': [],
       'bg-s-int': [tester('bt-10', 'qa@acme.example', 'Quinn', 'QA')],
     },
-    ascUsers: ['qa@acme.example'],
     submissions: [],
     localizations: {},
     betaInfoComplete: true,
@@ -370,7 +442,6 @@ function acmeWallet(): MockAppleApp {
       'bg-w-ext': [tester('bt-20', 'frank@example.com', 'Frank', 'Beta')],
       'bg-w-int': [tester('bt-21', 'dave@acme.example', 'Dave', 'Dev')],
     },
-    ascUsers: ['dave@acme.example'],
     submissions: [
       {
         id: 'rs-w-1',
@@ -412,7 +483,6 @@ function acmePromo(): MockAppleApp {
     ].map(withExpiry),
     groups: [group('bg-p-ext', 'Promo Beta', false)],
     testers: { 'bg-p-ext': [tester('bt-30', 'grace@example.com', 'Grace', 'Beta')] },
-    ascUsers: [],
     submissions: [
       {
         id: 'rs-p-1',
@@ -447,7 +517,6 @@ function acmeKiosk(): MockAppleApp {
     ].map(withExpiry),
     groups: [group('bg-k-int', 'Kiosk Internal', true)],
     testers: { 'bg-k-int': [] },
-    ascUsers: ['carol@acme.example'],
     submissions: [],
     localizations: { 'asv-k-100': [{ id: 'loc-k-100-en', locale: 'en-US', whatsNew: null }] },
     betaInfoComplete: false,
@@ -459,7 +528,7 @@ function acmeKiosk(): MockAppleApp {
 
 const LANGS = ['en-US', 'cs-CZ'];
 
-/** production completed 320 + inProgress 330 @ 0.2; beta 331; internal 335; alpha 334; wear:production. */
+/** production completed 320 + inProgress 330 @ 0.2; beta 331; internal 335; alpha 334; empty closed partners; wear:production; APK 300. */
 function googleTickets(): MockGoogleApp {
   return {
     tracks: [
@@ -469,6 +538,7 @@ function googleTickets(): MockGoogleApp {
       ]),
       track('beta', 'open', [rel('331', 'completed', '3.3.1')]),
       track('alpha', 'closed', [rel('334', 'completed', '3.3.2')]),
+      track('partners', 'closed', []),
       track('internal', 'internal', [rel('335', 'completed', '3.4.0')]),
       track('wear:production', 'form_factor', [rel('9320', 'completed', '3.2.0-wear')]),
     ],
@@ -478,6 +548,7 @@ function googleTickets(): MockGoogleApp {
       alpha: [summary('alpha', '334', 'PUBLISHED', '3.3.2')],
     },
     bundles: ['320', '330', '331', '334', '335', '336', '9320'],
+    apks: ['300'],
     languages: LANGS,
     testers: {
       beta: ['acme-public-beta@googlegroups.com'],
@@ -503,6 +574,7 @@ function googleScanner(): MockGoogleApp {
       ],
     },
     bundles: ['180', '190', '191', '192'],
+    apks: [],
     languages: ['en-US'],
     testers: { internal: ['scanner-devs@googlegroups.com'] },
     managedPublishing: true,
@@ -525,6 +597,7 @@ function googleWallet(): MockGoogleApp {
       beta: [summary('beta', '200', 'NOT_APPROVED', '2.0.0')],
     },
     bundles: ['198', '199', '200', '201'],
+    apks: [],
     languages: LANGS,
     testers: { beta: ['wallet-beta@googlegroups.com'] },
     managedPublishing: false,
@@ -541,10 +614,130 @@ function googleKiosk(): MockGoogleApp {
     tracks: [track('production', 'production', []), track('internal', 'internal', [rel('10', 'completed', '1.0.0')])],
     summaries: { production: [summary('production', '10', 'IN_REVIEW', '1.0.0')] },
     bundles: ['10', '11'],
+    apks: [],
     languages: ['en-US'],
     testers: { internal: ['kiosk-devs@googlegroups.com'] },
     managedPublishing: false,
     openEdit: null,
+  };
+}
+
+// ── Store-account users (design v2-rework §2.5) ────────────────────────────────────────────────────────────
+
+function teamUser(
+  id: string,
+  username: string,
+  name: [string, string],
+  roles: AppleUserRole[],
+  visibleAppIds: string[] | 'all',
+): AppleTeamUser {
+  const all = visibleAppIds === 'all';
+  return {
+    id,
+    username,
+    firstName: name[0],
+    lastName: name[1],
+    roles,
+    allAppsVisible: all,
+    provisioningAllowed: false,
+    visibleApps: all ? [] : visibleAppIds.map(visibleApp),
+    visibleAppsTruncated: false,
+  };
+}
+
+function visibleApp(id: string): { id: string; name: string | null } {
+  return { id, name: APPLE_APP_NAMES[id] ?? null };
+}
+
+const APPLE_APP_NAMES: Record<string, string> = {
+  [FIXTURE_IDS.apple.tickets]: 'Acme Tickets',
+  [FIXTURE_IDS.apple.scanner]: 'Acme Scanner',
+  [FIXTURE_IDS.apple.wallet]: 'Acme Wallet',
+  [FIXTURE_IDS.apple.promo]: 'Acme Promo',
+  [FIXTURE_IDS.apple.kiosk]: 'Acme Kiosk',
+};
+
+/**
+ * The account holder, an admin, a finance user, and the App Store Connect users that may join internal groups
+ * (each with exactly the apps whose internal groups they may join); one pending invitation.
+ */
+function appleTeamSeed(): MockAppleTeam {
+  const a = FIXTURE_IDS.apple;
+  return {
+    canManageUsers: true,
+    users: [
+      teamUser('ascu-owner', 'owner@acme.example', ['Olivia', 'Owner'], ['ACCOUNT_HOLDER', 'ADMIN'], 'all'),
+      teamUser('ascu-alice', 'alice@acme.example', ['Alice', 'Admin'], ['ADMIN'], 'all'),
+      teamUser('ascu-finance', 'finance@acme.example', ['Fiona', 'Finance'], ['FINANCE'], 'all'),
+      teamUser('ascu-bob', 'bob@acme.example', ['Bob', 'QA'], ['DEVELOPER'], [a.tickets]),
+      teamUser('ascu-carol', 'carol@acme.example', ['Carol', 'Dev'], ['DEVELOPER'], [a.tickets, a.kiosk]),
+      teamUser('ascu-dave', 'dave@acme.example', ['Dave', 'Dev'], ['APP_MANAGER'], [a.tickets, a.wallet]),
+      teamUser('ascu-qa', 'qa@acme.example', ['Quinn', 'QA'], ['DEVELOPER'], [a.scanner]),
+    ],
+    invitations: [
+      {
+        id: 'ascinv-erin',
+        email: 'erin@acme.example',
+        firstName: 'Erin',
+        lastName: 'New',
+        roles: ['DEVELOPER'],
+        allAppsVisible: false,
+        provisioningAllowed: false,
+        visibleApps: [visibleApp(a.tickets)],
+        visibleAppsTruncated: false,
+        expirationDate: day('10-14'),
+      },
+    ],
+  };
+}
+
+function devUser(email: string, accessState: string, extra: Partial<PlayDeveloperUser> = {}): PlayDeveloperUser {
+  return {
+    email,
+    accessState,
+    developerAccountPermissions: [],
+    grants: [],
+    partial: false,
+    expirationTime: null,
+    ...extra,
+  };
+}
+
+/**
+ * The owner (partial: not manageable by the API), the mock service account with "Admin (all permissions)" (its
+ * email is the account's keyIdentity, which the self-lockout guard compares against), a user with a Tickets grant,
+ * one pending and one expired invitation.
+ */
+function playDeveloperSeed(): MockPlayDeveloper {
+  return {
+    developerId: FIXTURE_IDS.googleDeveloperId,
+    canManageUsers: true,
+    users: [
+      devUser('owner@acme.example', 'ACCESS_GRANTED', {
+        developerAccountPermissions: ['CAN_MANAGE_PERMISSIONS_GLOBAL'],
+        partial: true,
+      }),
+      devUser(MOCK_GOOGLE_CLIENT_EMAIL, 'ACCESS_GRANTED', {
+        developerAccountPermissions: ['CAN_MANAGE_PERMISSIONS_GLOBAL'],
+      }),
+      devUser('tess@acme.example', 'ACCESS_GRANTED', {
+        developerAccountPermissions: ['CAN_VIEW_APP_QUALITY_GLOBAL'],
+        grants: [
+          {
+            packageName: FIXTURE_IDS.google.tickets,
+            appLevelPermissions: ['CAN_MANAGE_TRACK_APKS', 'CAN_MANAGE_TRACK_USERS'],
+          },
+        ],
+      }),
+      devUser('ivan@acme.example', 'INVITED', {
+        developerAccountPermissions: ['CAN_VIEW_FINANCIAL_DATA_GLOBAL'],
+        expirationTime: day('10-20'),
+      }),
+      devUser('olga@acme.example', 'INVITATION_EXPIRED', {
+        developerAccountPermissions: ['CAN_REPLY_TO_REVIEWS_GLOBAL'],
+        expirationTime: day('09-01'),
+      }),
+    ],
   };
 }
 
@@ -680,5 +873,7 @@ export function seedFixture(): MockSeed {
       [ids.google.kiosk]: googleKiosk(),
     },
     stats: statsSeed(),
+    appleTeam: appleTeamSeed(),
+    playDeveloper: playDeveloperSeed(),
   };
 }

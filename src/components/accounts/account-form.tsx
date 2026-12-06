@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input';
 import { SubmitButton } from '@/components/ui/submit-button';
 import { idleResult } from '@/lib/actions/result';
 import { BUCKET_HELP } from '@/lib/domain/stats/labels';
+import { DEVELOPER_ID_HELP } from './developer-id-form';
 import { AppleSecretFields, GoogleSecretField } from './secret-fields';
 
 type Fill = { apple: { issuerId: string; keyId: string; p8: string } | null; google: string | null };
@@ -57,6 +58,21 @@ export function AccountForm({
           ) : (
             <>
               <GoogleSecretField errors={errors} idPrefix="google" fill={fill.google} />
+              <Field
+                htmlFor="google-developer-id"
+                label="Developer ID (optional)"
+                error={errors.developerId}
+                hint={DEVELOPER_ID_HELP}
+              >
+                <Input
+                  id="google-developer-id"
+                  name="developerId"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="font-mono text-xs"
+                />
+              </Field>
               {statsEnabled ? (
               <Field htmlFor="google-bucket" label="Cloud Storage bucket id (optional)" error={errors.gcsBucketId} hint={BUCKET_HELP}>
                 <Input

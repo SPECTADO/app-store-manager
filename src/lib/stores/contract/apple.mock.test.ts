@@ -33,6 +33,10 @@ appleContract('mock', async () => {
     statsSetup: true,
     statsRecreate: true,
     statsSetupAppId: APP.scanner,
+    publicLinkGroupId: 'bg-t-public',
+    expireBuildId: 'b-t-355',
+    inviteEmail: 'frank@acme.example',
+    users: true,
   };
 });
 
@@ -71,14 +75,23 @@ describe('Apple mock rules and timed transitions (store-adapter.md §5)', () => 
       await expect(store.addBuildToGroup('bg-t-qa', 'b-t-420')).resolves.toBeUndefined();
     });
 
-    it('an internal-group tester must be an App Store Connect user; findAscUser reads ascUsers', async () => {
+    it('an internal-group tester must be an App Store Connect user of the app; findAscUser reads team users', async () => {
       const e = await expectStoreError(store.addTester(APP.tickets, 'bg-t-qa', { email: 'stranger@example.com' }), [
         'state_conflict',
       ]);
       expect(e.code).toBe('STATE_ERROR');
       expect(e.message).toMatch(/Tester\(s\) cannot be assigned/);
-      expect(await store.findAscUser('DAVE@acme.example')).toEqual({ id: 'ascu-dave@acme.example', username: 'dave@acme.example' });
+      expect(await store.findAscUser('DAVE@acme.example')).toEqual({ id: 'ascu-dave', username: 'dave@acme.example' });
       expect(await store.findAscUser('stranger@example.com')).toBeNull();
+      // a team user without the app in visibleApps is not an App Store Connect user of that app (qa: Scanner only)
+      await expectStoreError(store.addTester(APP.tickets, 'bg-t-qa', { email: 'qa@acme.example' }), ['state_conflict']);
+      // allAppsVisible counts for every app; visibleApps for the listed apps
+      await expect(store.addTester(APP.tickets, 'bg-t-qa', { email: 'alice@acme.example' })).resolves.toMatchObject({
+        email: 'alice@acme.example',
+      });
+      await expect(store.addTester(APP.scanner, 'bg-s-int', { email: 'QA@acme.example' })).resolves.toMatchObject({
+        id: 'bt-10',
+      });
       // external groups accept anyone
       await expect(store.addTester(APP.tickets, 'bg-t-public', { email: 'stranger@example.com' })).resolves.toMatchObject({
         state: 'INVITED',
@@ -109,7 +122,17 @@ describe('Apple mock rules and timed transitions (store-adapter.md §5)', () => 
     it('beta review refused outside an external group and without test information', async () => {
       await expectStoreError(store.submitBetaReview('b-t-420'), ['state_conflict']);
       const kiosk = world.apple[APP.kiosk];
-      kiosk?.groups.push({ id: 'bg-k-ext', name: 'Ext', isInternal: false, hasAccessToAllBuilds: false, publicLinkEnabled: false, publicLink: null });
+      kiosk?.groups.push({
+        id: 'bg-k-ext',
+        name: 'Ext',
+        isInternal: false,
+        hasAccessToAllBuilds: false,
+        publicLinkEnabled: false,
+        publicLink: null,
+        publicLinkId: null,
+        publicLinkLimitEnabled: false,
+        publicLinkLimit: null,
+      });
       await store.addBuildToGroup('bg-k-ext', 'b-k-1');
       await expectStoreError(store.submitBetaReview('b-k-1'), ['validation']);
       expect((await store.betaReviewPrecheck(APP.kiosk, 'b-k-1')).blockers).toHaveLength(1);
@@ -541,5 +564,62 @@ describe('Apple mock usage stats (stats.md §8)', () => {
     injectFault(world, { op: 'apple:fetchStats', kind: 'rate_limited' });
     await expectStoreError(fetchFor(APP.tickets), ['rate_limited']);
     expect(world.calls.filter((c) => c.op === 'findStatsRequest').length).toBeGreaterThan(0);
+  });
+});
+
+describe('Apple mock: version train and build visibility (design v2-rework §2.5)', () => {
+  let world: MockWorld;
+  let store: AppleStore;
+
+  beforeEach(() => {
+    const clock = createFakeClock();
+    world = createMockWorld(seedFixture(), { clock: clock.now, reviewDelayMs: DELAY });
+    store = createMockAppleStore({ credentials: { keyId: 'MOCK000001' }, world });
+  });
+
+  it('setVersionBuild with a build of another train → validation; the version keeps its build', async () => {
+    // b-t-415 is 3.3.0, the draft is 3.3.1
+    const e = await expectStoreError(store.setVersionBuild('asv-t-331', 'b-t-415'), ['validation']);
+    expect(e.message).toMatch(/The build's version does not match/);
+    const draft = (await store.readAppState(APP.tickets)).versions.find((v) => v.id === 'asv-t-331');
+    expect(draft?.build?.id).toBe('b-t-420');
+    await expect(store.setVersionBuild('asv-t-331', 'b-t-420')).resolves.toBeUndefined();
+  });
+
+  it('renaming a version that holds a build of another train → validation; renaming within the train is fine', async () => {
+    await expectStoreError(store.updateVersion('asv-t-331', { versionString: '3.3.2' }), ['validation']);
+    expect((await store.readAppState(APP.tickets)).versions.find((v) => v.id === 'asv-t-331')?.versionString).toBe('3.3.1');
+  });
+
+  it('createVersion with a build follows the same rule', async () => {
+    const w = world.apple[APP.tickets];
+    if (!w) throw new Error('seed changed');
+    w.versions = w.versions.filter((v) => v.id !== 'asv-t-331'); // no open version left, so createVersion may run
+    await expectStoreError(store.createVersion(APP.tickets, { versionString: '3.9.9', releaseType: 'MANUAL', buildId: 'b-t-420' }), [
+      'validation',
+    ]);
+    const v = await store.createVersion(APP.tickets, { versionString: '3.3.1', releaseType: 'MANUAL', buildId: 'b-t-420' });
+    expect(v.build?.id).toBe('b-t-420');
+  });
+
+  it('readAppState keeps PROCESSING and VALID unexpired builds only', async () => {
+    const ids = (await store.readAppState(APP.tickets)).builds.map((b) => b.id);
+    expect(ids).toContain('b-t-430'); // PROCESSING
+    expect(ids).not.toContain('b-t-360'); // expired
+    expect(ids).not.toContain('b-t-355'); // INVALID
+    expect(ids).toContain('b-t-418');
+  });
+
+  it('getReleaseContext returns builds in every state, newest first, max 50', async () => {
+    const builds = (await store.getReleaseContext(APP.tickets)).builds;
+    expect(builds.map((b) => b.id)).toEqual(expect.arrayContaining(['b-t-430', 'b-t-418', 'b-t-360', 'b-t-355']));
+    const dates = builds.map((b) => b.uploadedDate);
+    expect(dates).toEqual([...dates].sort((a, b) => b.localeCompare(a)));
+    const tickets = world.apple[APP.tickets];
+    if (!tickets) throw new Error('seed changed');
+    const template = tickets.builds[0];
+    if (!template) throw new Error('seed changed');
+    for (let i = 0; i < 60; i += 1) tickets.builds.push({ ...template, id: `x-${i}`, uploadedDate: `2026-01-01T00:00:${String(i).padStart(2, '0')}Z` });
+    expect((await store.getReleaseContext(APP.tickets)).builds).toHaveLength(50);
   });
 });

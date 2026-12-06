@@ -2,42 +2,44 @@ import { BuildPicker } from '@/components/play/build-picker';
 import { Button } from '@/components/ui/button';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { Field } from '@/components/ui/field';
-import { Select } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import type { PromoteContext } from '@/lib/services/play-tracks';
 
 export interface PromoteFormValues {
   versionCode?: string;
   manualVersionCode?: string;
-  track?: string;
   notes?: string;
 }
 
 export const PROMOTE_NOTES_MAX = 500;
 
 /**
- * Promote form (screens.md §3). A GET form: submitting it reloads the page with the choice in the query string,
- * where the server runs the planner dry-run and offers the confirmation. Production is not a target here.
+ * Send a build to this track (design v2-rework §4.6). A GET form on the track page: submitting it reloads the page
+ * with the choice in the query string, where the server runs the planner dry-run and offers the confirmation.
+ * The target is the page's track; APK builds are in the list next to the bundles.
  */
-export function PromoteForm({ productId, ctx, values }: { productId: string; ctx: PromoteContext; values: PromoteFormValues }) {
-  const options = ctx.candidates.map((c) => ({ versionCode: c.versionCode, label: `${c.label}: ${c.where}` }));
+export function PromoteForm({
+  productId,
+  track,
+  ctx,
+  values,
+}: {
+  productId: string;
+  track: string;
+  ctx: PromoteContext;
+  values: PromoteFormValues;
+}) {
+  const options = ctx.candidates.map((c) => ({
+    versionCode: c.versionCode,
+    label: `${c.label} [${c.type === 'apk' ? 'APK' : 'AAB'}]: ${c.where}`,
+  }));
   return (
     <Card>
-      <CardHeader title="Promote a build to a testing track" />
+      <CardHeader title={`Send a build to ${track}`} />
       <CardBody>
-        <form method="get" action={`/products/${productId}/google`} className="space-y-4">
+        <form method="get" action={`/products/${productId}/channels/google/${encodeURIComponent(track)}`} className="space-y-4">
           <input type="hidden" name="promote" value="1" />
           <BuildPicker options={options} defaultValue={values.versionCode ?? ''} />
-          <Field htmlFor="promote-track" label="Target track">
-            <Select id="promote-track" name="track" required defaultValue={values.track ?? ''}>
-              <option value="">Select a track</option>
-              {ctx.targets.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </Select>
-          </Field>
           <Field
             htmlFor="promote-notes"
             label="Release notes (optional)"
@@ -46,7 +48,7 @@ export function PromoteForm({ productId, ctx, values }: { productId: string; ctx
             <Textarea id="promote-notes" name="notes" maxLength={PROMOTE_NOTES_MAX} rows={3} defaultValue={values.notes ?? ''} />
           </Field>
           <Button type="submit" variant="primary">
-            Review promotion
+            Review
           </Button>
         </form>
       </CardBody>

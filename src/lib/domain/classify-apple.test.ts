@@ -262,7 +262,7 @@ describe('classifyApple §3.3 TestFlight builds', () => {
 });
 
 describe('classifyApple snapshot', () => {
-  it('builds a schema-1 snapshot with normalized state, entries in bucket order and the stage', () => {
+  it('builds a schema-2 snapshot with normalized state, entries in bucket order and the stage', () => {
     const state = anAppleState({
       appId: '42',
       versions: [aVersion({ id: 'd', state: 'PREPARE_FOR_SUBMISSION', createdDate: at(5) }), aVersion({ id: 'l', state: 'READY_FOR_DISTRIBUTION' })],
@@ -272,7 +272,7 @@ describe('classifyApple snapshot', () => {
     });
     const snap = classifyApple(state, { app: { id: 'sa-1' }, now: Date.parse('2026-10-12T20:00:00Z'), durationMs: 120 });
     expect(snap).toMatchObject({
-      schema: 1,
+      schema: 2,
       store: 'apple',
       storeAppId: 'sa-1',
       appRef: '42',
@@ -283,6 +283,21 @@ describe('classifyApple snapshot', () => {
     });
     expect(snap.entries.map((e) => e.bucket)).toEqual(['live', 'needs_action', 'draft']);
     expect(snap.google).toBeUndefined();
+  });
+
+  it('writes snapshot.channels (Production first, then the groups)', () => {
+    const snap = classifyApple(
+      anAppleState({
+        versions: [aVersion({ id: 'l', state: 'READY_FOR_DISTRIBUTION' })],
+        builds: [aBuild({ id: 'x', internalState: 'IN_BETA_TESTING', groupIds: ['g'] })],
+        groups: [aGroup({ id: 'g', name: 'Team', isInternal: true })],
+      }),
+      { app: { id: 'sa-1' }, now: 0 },
+    );
+    expect((snap.channels ?? []).map((c) => [c.key, c.state])).toEqual([
+      ['apple:production', 'available'],
+      ['apple:group:g', 'available'],
+    ]);
   });
 
   it('does not throw on an empty app', () => {

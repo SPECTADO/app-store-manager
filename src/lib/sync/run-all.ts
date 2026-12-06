@@ -7,6 +7,7 @@ import type { AccountHealth, SnapshotError } from '@/lib/domain/types';
 import { log, logError } from '@/lib/log';
 import { runtime } from '@/lib/runtime';
 import type { SchedulerCounts } from '@/lib/runtime';
+import { patchAccountHealth } from '@/lib/sync/account-health';
 import { refreshIcons } from '@/lib/sync/icons';
 import { refreshApp } from '@/lib/sync/sync-app';
 
@@ -83,6 +84,7 @@ const accountColumns = {
   secretUpdatedAt: storeAccounts.secretUpdatedAt,
   health: storeAccounts.health,
   gcsBucketId: storeAccounts.gcsBucketId,
+  developerId: storeAccounts.developerId,
   createdById: storeAccounts.createdById,
   createdAt: storeAccounts.createdAt,
   updatedAt: storeAccounts.updatedAt,
@@ -90,14 +92,6 @@ const accountColumns = {
 
 function loadAccount(accountId: string): StoreAccountPublic | undefined {
   return db().select(accountColumns).from(storeAccounts).where(eq(storeAccounts.id, accountId)).get();
-}
-
-function patchHealth(accountId: string, patch: (health: AccountHealth) => AccountHealth): void {
-  db().transaction((tx) => {
-    const row = tx.select({ health: storeAccounts.health }).from(storeAccounts).where(eq(storeAccounts.id, accountId)).get();
-    if (!row) return;
-    tx.update(storeAccounts).set({ health: patch({ ...row.health }) }).where(eq(storeAccounts.id, accountId)).run();
-  });
 }
 
 function currentHealth(accountId: string): AccountHealth {
@@ -150,7 +144,7 @@ async function syncAccount(work: AccountWork, now: () => number): Promise<Schedu
       const health = currentHealth(account.id);
       if (appleBudgetLow(health, now())) {
         const at = health.rateLimit?.at ?? now();
-        patchHealth(account.id, (h) => ({ ...h, deferredUntil: at + APPLE_BUDGET_DEFERRAL_MS }));
+        patchAccountHealth(account.id, (h) => ({ ...h, deferredUntil: at + APPLE_BUDGET_DEFERRAL_MS }));
         log.warn('apple rate budget low; account deferred', { accountId: account.id });
         counts.deferred += remaining;
         return counts;
@@ -171,7 +165,7 @@ async function syncAccount(work: AccountWork, now: () => number): Promise<Schedu
       return counts;
     }
     if (row.error.kind === 'rate_limited' && isApple) {
-      patchHealth(account.id, (h) => ({ ...h, deferredUntil: now() + APPLE_DEFERRAL_MS }));
+      patchAccountHealth(account.id, (h) => ({ ...h, deferredUntil: now() + APPLE_DEFERRAL_MS }));
       counts.deferred += remaining - 1;
       return counts;
     }

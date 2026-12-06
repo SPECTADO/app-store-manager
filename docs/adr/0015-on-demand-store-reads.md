@@ -29,3 +29,12 @@ Every mutation also does a fresh read as its guard (ADR-0014).
 
 - **Sync everything** — multiplies the call budget for data that is rarely viewed.
 - **Cache on-demand reads** — staleness right before a mutation is exactly what must be avoided.
+
+## Amendment 2026-12-06 (v2 rework, decided by Ladislav Soukup)
+
+New on-demand reads, never cached: `listBuilds` (Apple: the builds inventory with groups, up to 1000 builds; Google:
+bundles, APKs and tracks), `listBetaGroups`, `listUserVisibleApps`, the store-account user lists (`listTeamUsers`,
+`listTeamInvitations`, Play `listDeveloperUsers`) and the channel detail reads (`listBuilds` for one group, the
+release context of a track). The channel **lists** and the dashboard still read snapshots. Store-user pages are
+`force-dynamic` and admin-only. The sync stays at 3 Apple and 3 + T Google calls per app (call B also returns
+PROCESSING builds).

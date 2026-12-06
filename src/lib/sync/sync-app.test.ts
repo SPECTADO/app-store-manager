@@ -5,6 +5,7 @@ import type { StoreAccountRow, StoreAppRow } from '@/db/schema';
 import { accountSecretAad, encryptSecret } from '@/lib/crypto/secretbox';
 import type { AppDb } from '@/lib/db';
 import { runtime } from '@/lib/runtime';
+import { StoreError } from '@/lib/stores/errors';
 import { registry } from '@/lib/stores/registry';
 import { FIXTURE_IDS } from '@/lib/stores/mock/fixture';
 import { mockCredentials } from '@/lib/stores/mock/credentials';
@@ -13,6 +14,7 @@ import { withEditLock } from '@/lib/stores/google/edit-lock';
 import { createTestDb } from '@/test/db';
 import { createFakeClock } from '@/test/fake-clock';
 import type { FakeClock } from '@/test/fake-clock';
+import { patchAccountHealth } from './account-health';
 import { MANUAL_THROTTLE_MS, refreshApp } from './sync-app';
 
 let database: AppDb;
@@ -80,7 +82,7 @@ describe('refreshApp', () => {
   it('writes an ok snapshot and updates the account health', async () => {
     clock.advance(1000);
     const row = await refreshApp(apple.app.id, 'schedule', { now: clock.now });
-    expect(row).toMatchObject({ status: 'ok', error: null, schemaVersion: 1 });
+    expect(row).toMatchObject({ status: 'ok', error: null, schemaVersion: 2 });
     expect(row?.data?.store).toBe('apple');
     expect(row?.data?.storeAppId).toBe(apple.app.id);
     expect(row?.dataFetchedAt?.getTime()).toBe(clock.now());
@@ -151,6 +153,45 @@ describe('refreshApp', () => {
     expect(Object.keys(labels).length).toBeGreaterThan(0);
     const second = await refreshApp(google.app.id, 'action');
     expect(second?.data?.google?.versionLabels).toMatchObject(labels);
+  });
+});
+
+describe('account health is patched, not overwritten (design v2-rework §4.2)', () => {
+  /** Holds the store read until `release()`, so another health writer can run in between. */
+  function holdRead(store: ReturnType<typeof registry.apple>, fail?: unknown) {
+    const real = store.readAppState.bind(store);
+    const gate = deferred<void>();
+    vi.spyOn(store, 'readAppState').mockImplementation(async (id) => {
+      await gate.promise;
+      if (fail) throw fail;
+      return real(id);
+    });
+    return gate;
+  }
+
+  it('a usersAccess written during a sync survives the ok health write', async () => {
+    const gate = holdRead(registry.apple(apple.account));
+    const run = refreshApp(apple.app.id, 'schedule', { now: clock.now });
+    await tick();
+    patchAccountHealth(apple.account.id, (h) => ({ ...h, usersAccess: { status: 'forbidden', at: 7 } }));
+    gate.resolve();
+    expect(await run).toMatchObject({ status: 'ok' });
+    const health = account(apple.account.id)?.health;
+    expect(health?.usersAccess).toEqual({ status: 'forbidden', at: 7 });
+    expect(health?.lastOkAt).toBe(clock.now());
+  });
+
+  it('a usersAccess written during a sync survives the error health write', async () => {
+    const error = new StoreError({ kind: 'permission', store: 'apple', op: 'readAppState', message: 'Forbidden' });
+    const gate = holdRead(registry.apple(apple.account), error);
+    const run = refreshApp(apple.app.id, 'schedule', { now: clock.now });
+    await tick();
+    patchAccountHealth(apple.account.id, (h) => ({ ...h, usersAccess: { status: 'ok', at: 9 } }));
+    gate.resolve();
+    expect(await run).toMatchObject({ status: 'error' });
+    const health = account(apple.account.id)?.health;
+    expect(health?.usersAccess).toEqual({ status: 'ok', at: 9 });
+    expect(health?.lastError).toMatchObject({ kind: 'permission' });
   });
 });
 

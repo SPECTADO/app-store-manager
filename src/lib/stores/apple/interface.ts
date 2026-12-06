@@ -3,15 +3,23 @@ import type { IconRead } from '@/lib/stores/icon';
 import type {
   AppleAppState,
   AppleAppSummary,
+  AppleBetaGroup,
+  AppleBuildInventory,
   AppleCreateVersionInput,
+  ApplePublicLinkPatch,
   AppleReleaseContext,
   AppleStatsInput,
   AppleStatsRequest,
   AppleStatsResult,
+  AppleTeamInvitation,
+  AppleTeamInviteInput,
+  AppleTeamUser,
+  AppleTeamUserPatch,
   AppleTester,
   AppleTesterInput,
   AppleUpdateVersionInput,
   AppleVersion,
+  AppleVisibleApp,
   BetaReviewPrecheck,
 } from './types';
 
@@ -60,6 +68,33 @@ export interface AppleStore {
   releaseVersion(versionId: string): Promise<void>;
   setPhasedState(phasedId: string, state: 'PAUSED' | 'ACTIVE' | 'COMPLETE'): Promise<void>;
 
+  // ── Builds (design v2-rework §2.1; ADR-0024) ───────────────────────────────────────────────────────────────
+
+  /**
+   * on demand (ADR-0015): every build of the app, newest first, plus all beta groups.
+   * opts.groupId: only builds assigned to that group; opts.maxPages: 1..5, default 5 (200 builds per page)
+   */
+  listBuilds(appId: string, opts?: { groupId?: string; maxPages?: number }): Promise<AppleBuildInventory>;
+  /** on demand: the beta groups of the app only (sync call C, one request) */
+  listBetaGroups(appId: string): Promise<AppleBetaGroup[]>;
+  /** irreversible; PATCH expired=true; one build per call (Apple has no batch) */
+  expireBuild(buildId: string): Promise<void>;
+  /** external groups only; returns the group as Apple now reports it */
+  updateGroupPublicLink(groupId: string, patch: ApplePublicLinkPatch): Promise<AppleBetaGroup>;
+
+  // ── Store-account users (design v2-rework §2.1; ADR-0025, account path ADR-0027) ───────────────────────────
+
+  /** on demand; needs a team key with the Admin role (403 → StoreError permission) */
+  listTeamUsers(): Promise<AppleTeamUser[]>;
+  listTeamInvitations(): Promise<AppleTeamInvitation[]>;
+  /** the complete visible-apps list of one user, all pages (for users with `visibleAppsTruncated`) */
+  listUserVisibleApps(userId: string): Promise<AppleVisibleApp[]>;
+  inviteTeamUser(input: AppleTeamInviteInput): Promise<AppleTeamInvitation>;
+  updateTeamUser(userId: string, patch: AppleTeamUserPatch): Promise<AppleTeamUser>;
+  /** irreversible; never retried */
+  removeTeamUser(userId: string): Promise<void>;
+  cancelTeamInvitation(invitationId: string): Promise<void>;
+
   // ── Usage stats (docs/design/stats.md §3; LIVE apple/live/stats.ts, MOCK mock/apple-stats.ts) ──────────────
 
   /** read: GET /v1/apps/{id}/analyticsReportRequests?filter[accessType]=ONGOING; non-stopped preferred; null if none */
@@ -76,3 +111,21 @@ export interface AppleStore {
 
 /** The stats part of AppleStore, built separately (LIVE apple/live/stats.ts, MOCK mock/apple-stats.ts) and spread in. */
 export type AppleStatsMethods = Pick<AppleStore, 'findStatsRequest' | 'ensureStatsSetup' | 'fetchStats'>;
+
+/** The builds part of AppleStore (design v2-rework §2), built separately and spread in. */
+export type AppleBuildMethods = Pick<
+  AppleStore,
+  'listBuilds' | 'listBetaGroups' | 'expireBuild' | 'updateGroupPublicLink'
+>;
+
+/** The store-account users part of AppleStore (design v2-rework §2), built separately and spread in. */
+export type AppleUserMethods = Pick<
+  AppleStore,
+  | 'listTeamUsers'
+  | 'listTeamInvitations'
+  | 'listUserVisibleApps'
+  | 'inviteTeamUser'
+  | 'updateTeamUser'
+  | 'removeTeamUser'
+  | 'cancelTeamInvitation'
+>;

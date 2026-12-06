@@ -27,8 +27,24 @@ import {
   relIds,
   seg,
 } from './client';
+import { createAppleBuildMethods, readBetaGroups } from './builds';
 import { unexpectedResponse } from './errors';
+import {
+  attrs,
+  bool,
+  betaReviewAttrs,
+  buildAttrs,
+  buildBetaDetailAttrs,
+  type Included,
+  lookup,
+  normalizeBuilds,
+  num,
+  oneOf,
+  str,
+} from './parse';
 import { createAppleStatsMethods } from './stats';
+import { createAppleUserMethods } from './users';
+
 
 /**
  * LIVE AppleStore over the App Store Connect API (store-adapter.md §1.1; every call is the documented method, path,
@@ -60,19 +76,20 @@ const VERSIONS_QUERY =
 /** sync.md §3.1 call B */
 const syncBuildsQuery = (appId: string) =>
   qs`filter[app]=${appId}` +
-  '&filter[expired]=false&filter[processingState]=VALID&filter[preReleaseVersion.platform]=IOS&sort=-uploadedDate&limit=50' +
+  '&filter[expired]=false&filter[processingState]=PROCESSING,VALID&filter[preReleaseVersion.platform]=IOS&sort=-uploadedDate&limit=50' +
   '&include=preReleaseVersion,buildBetaDetail,betaGroups,betaAppReviewSubmission&limit[betaGroups]=50' +
   '&fields[builds]=version,uploadedDate,expirationDate,expired,processingState,buildAudienceType,usesNonExemptEncryption,preReleaseVersion,buildBetaDetail,betaGroups,betaAppReviewSubmission' +
   '&fields[preReleaseVersions]=version,platform' +
   '&fields[buildBetaDetails]=internalBuildState,externalBuildState,autoNotifyEnabled' +
-  '&fields[betaGroups]=name,isInternalGroup,publicLinkEnabled,publicLink,hasAccessToAllBuilds' +
+  '&fields[betaGroups]=name,isInternalGroup,publicLinkEnabled,publicLink,hasAccessToAllBuilds,publicLinkId,publicLinkLimitEnabled,publicLinkLimit' +
   '&fields[betaAppReviewSubmissions]=betaReviewState,submittedDate';
 
-/** store-adapter.md §1.1 getReleaseContext: release candidates */
+/** getReleaseContext (design v2-rework §2.3): the newest 50 iOS builds in every state; eligibility is the domain's call */
 const releaseBuildsQuery = (appId: string) =>
   qs`filter[app]=${appId}` +
-  '&filter[processingState]=VALID&filter[expired]=false&filter[buildAudienceType]=APP_STORE_ELIGIBLE' +
-  '&filter[preReleaseVersion.platform]=IOS&sort=-uploadedDate&limit=50&include=preReleaseVersion';
+  '&filter[preReleaseVersion.platform]=IOS&sort=-uploadedDate&limit=50&include=preReleaseVersion' +
+  '&fields[builds]=version,uploadedDate,expirationDate,expired,processingState,buildAudienceType,usesNonExemptEncryption,preReleaseVersion' +
+  '&fields[preReleaseVersions]=version,platform';
 
 /** readIcon (ADR-0020): the newest processed iOS build; expired builds keep their icon. */
 const iconBuildQuery = (appId: string) =>
@@ -90,10 +107,6 @@ const EXTRA_PAGE_BUDGET = 0.2;
 
 // ── attribute schemas (sparse fieldsets: everything optional) ──────────────────────────────────────────────
 
-const str = z.string().nullish();
-const bool = z.boolean().nullish();
-const num = z.number().nullish();
-
 const versionAttrs = z.object({
   versionString: str,
   appVersionState: str,
@@ -102,20 +115,7 @@ const versionAttrs = z.object({
   earliestReleaseDate: str,
   createdDate: str,
 });
-const buildAttrs = z.object({
-  version: str,
-  uploadedDate: str,
-  expirationDate: str,
-  expired: bool,
-  processingState: str,
-  buildAudienceType: str,
-  usesNonExemptEncryption: bool,
-});
 const phasedAttrs = z.object({ phasedReleaseState: str, startDate: str, currentDayNumber: num, totalPauseDuration: num });
-const preReleaseAttrs = z.object({ version: str });
-const buildBetaDetailAttrs = z.object({ internalBuildState: str, externalBuildState: str });
-const betaReviewAttrs = z.object({ betaReviewState: str, submittedDate: str });
-const groupAttrs = z.object({ name: str, isInternalGroup: bool, hasAccessToAllBuilds: bool, publicLinkEnabled: bool, publicLink: str });
 const testerAttrs = z.object({ email: str, firstName: str, lastName: str, inviteType: str, state: str });
 const stateAttrs = z.object({ state: str });
 const localizationAttrs = z.object({ locale: str, whatsNew: str });
@@ -133,19 +133,8 @@ const reviewDetailAttrs = z.object({
   demoAccountRequired: bool,
 });
 
-function attrs<S extends z.ZodType>(schema: S, r: Resource, op: string): z.output<S> {
-  const parsed = schema.safeParse(r.attributes ?? {});
-  if (!parsed.success) throw unexpectedResponse(op, `${r.type} ${r.id}: ${parsed.error.issues[0]?.message ?? 'invalid'}`);
-  return parsed.data;
-}
-
-function oneOf<T extends string>(value: string | null | undefined, allowed: readonly T[]): T | null {
-  return allowed.find((a) => a === value) ?? null;
-}
-
 const PHASED_STATES: readonly PhasedReleaseState[] = ['INACTIVE', 'ACTIVE', 'PAUSED', 'COMPLETE'];
 const RELEASE_TYPES = ['MANUAL', 'AFTER_APPROVAL', 'SCHEDULED'] as const;
-const AUDIENCES = ['INTERNAL_ONLY', 'APP_STORE_ELIGIBLE'] as const;
 const TESTABLE_INTERNAL: readonly string[] = ['READY_FOR_BETA_TESTING', 'IN_BETA_TESTING'];
 /** states that prove a version was live once (whatsNew allowed) */
 const LIVE_HISTORY_STATES: readonly string[] = [
@@ -157,10 +146,6 @@ const LIVE_HISTORY_STATES: readonly string[] = [
 const IN_REVIEW_BETA: readonly string[] = ['WAITING_FOR_REVIEW', 'IN_REVIEW', 'APPROVED'];
 
 // ── normalization ──────────────────────────────────────────────────────────────────────────────────────────
-
-type Included = Map<string, Resource>;
-
-const lookup = (inc: Included, type: string, id: string | null) => (id ? inc.get(`${type}:${id}`) : undefined);
 
 function normalizeVersion(r: Resource, inc: Included, op: string): AppleVersion {
   const a = attrs(versionAttrs, r, op);
@@ -197,47 +182,6 @@ function normalizeVersion(r: Resource, inc: Included, op: string): AppleVersion 
 function normalizeVersions(doc: JsonApiDocument, op: string): AppleVersion[] {
   const inc = indexIncluded(doc.included);
   return doc.data.map((r) => normalizeVersion(r, inc, op));
-}
-
-function normalizeBuild(r: Resource, inc: Included, op: string): AppleBuild {
-  const a = attrs(buildAttrs, r, op);
-  const pre = lookup(inc, 'preReleaseVersions', relId(r, 'preReleaseVersion'));
-  const detailRes = lookup(inc, 'buildBetaDetails', relId(r, 'buildBetaDetail'));
-  const reviewRes = lookup(inc, 'betaAppReviewSubmissions', relId(r, 'betaAppReviewSubmission'));
-  const detail = detailRes ? attrs(buildBetaDetailAttrs, detailRes, op) : null;
-  const review = reviewRes ? attrs(betaReviewAttrs, reviewRes, op) : null;
-  return {
-    id: r.id,
-    number: a.version ?? '',
-    marketingVersion: (pre ? attrs(preReleaseAttrs, pre, op).version : null) ?? null,
-    uploadedDate: a.uploadedDate ?? '',
-    expirationDate: a.expirationDate ?? null,
-    expired: a.expired ?? false,
-    processingState: a.processingState ?? 'UNKNOWN',
-    audience: oneOf(a.buildAudienceType, AUDIENCES),
-    usesNonExemptEncryption: a.usesNonExemptEncryption ?? null,
-    internalState: detail?.internalBuildState ?? null,
-    externalState: detail?.externalBuildState ?? null,
-    betaReview: review?.betaReviewState ? { state: review.betaReviewState, submittedDate: review.submittedDate ?? null } : null,
-    groupIds: relIds(r, 'betaGroups'),
-  };
-}
-
-function normalizeBuilds(doc: JsonApiDocument, op: string): AppleBuild[] {
-  const inc = indexIncluded(doc.included);
-  return doc.data.map((r) => normalizeBuild(r, inc, op));
-}
-
-function normalizeGroup(r: Resource, op: string): AppleBetaGroup {
-  const a = attrs(groupAttrs, r, op);
-  return {
-    id: r.id,
-    name: a.name ?? '',
-    isInternal: a.isInternalGroup ?? false,
-    hasAccessToAllBuilds: a.hasAccessToAllBuilds ?? false,
-    publicLinkEnabled: a.publicLinkEnabled ?? false,
-    publicLink: a.publicLink ?? null,
-  };
 }
 
 function normalizeTester(r: Resource, op: string): AppleTester {
@@ -325,10 +269,7 @@ export function createLiveAppleStore(opts: LiveAppleOptions): AppleStore {
     return sortVersions(versions);
   }
 
-  async function readGroups(op: string, appId: string, o?: GetOptions): Promise<AppleBetaGroup[]> {
-    const doc = await client.getAll(op, `/v1/apps/${seg(appId)}/betaGroups`, 'limit=200', o);
-    return doc.data.map((r) => normalizeGroup(r, op));
-  }
+  const readGroups = (op: string, appId: string, o?: GetOptions) => readBetaGroups(client, op, appId, o);
 
   /** Is the newest build per audience findable in what was read so far? (sync.md §3.1 call B paging) */
   function audiencesDetermined(builds: AppleBuild[], groups: AppleBetaGroup[]): boolean {
@@ -345,6 +286,8 @@ export function createLiveAppleStore(opts: LiveAppleOptions): AppleStore {
 
   const store: AppleStore = {
     ...createAppleStatsMethods(client, { fetch: opts.fetch, now: opts.now, sleep: opts.sleep, random: opts.random }),
+    ...createAppleBuildMethods(client),
+    ...createAppleUserMethods(client),
 
     async testConnection() {
       await client.get('testConnection', '/v1/apps', 'limit=1');

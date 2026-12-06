@@ -1,0 +1,83 @@
+{
+  "data": [
+    {
+      "type": "builds",
+      "id": "b-380",
+      "attributes": {
+        "version": "380",
+        "uploadedDate": "2026-08-01T10:00:00-07:00",
+        "expirationDate": "2027-01-07T10:00:00-08:00",
+        "expired": true,
+        "processingState": "VALID",
+        "buildAudienceType": "INTERNAL_ONLY",
+        "usesNonExemptEncryption": false
+      },
+      "relationships": {
+        "preReleaseVersion": {
+          "data": {
+            "type": "preReleaseVersions",
+            "id": "prv-330"
+          }
+        },
+        "buildBetaDetail": {
+          "data": null
+        },
+        "betaGroups": {
+          "data": []
+        },
+        "appStoreVersion": {
+          "data": null
+        },
+        "betaAppReviewSubmission": {
+          "data": null
+        }
+      }
+    },
+    {
+      "type": "builds",
+      "id": "b-370",
+      "attributes": {
+        "version": "370",
+        "uploadedDate": "2026-07-01T10:00:00-07:00",
+        "expirationDate": "2027-01-07T10:00:00-08:00",
+        "expired": true,
+        "processingState": "INVALID",
+        "buildAudienceType": "APP_STORE_ELIGIBLE",
+        "usesNonExemptEncryption": false
+      },
+      "relationships": {
+        "preReleaseVersion": {
+          "data": {
+            "type": "preReleaseVersions",
+            "id": "prv-330"
+          }
+        },
+        "buildBetaDetail": {
+          "data": null
+        },
+        "betaGroups": {
+          "data": []
+        },
+        "appStoreVersion": {
+          "data": null
+        },
+        "betaAppReviewSubmission": {
+          "data": null
+        }
+      }
+    }
+  ],
+  "included": [
+    {
+      "type": "preReleaseVersions",
+      "id": "prv-330",
+      "attributes": {
+        "version": "3.3.0",
+        "platform": "IOS"
+      }
+    }
+  ],
+  "links": {
+    "self": "https://api.appstoreconnect.apple.com/v1/builds?cursor=Mg.AAA&limit=200"
+  }
+}

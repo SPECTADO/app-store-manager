@@ -29,3 +29,11 @@ redirected to `/?denied=admin`, before any write or audit row.
 
 - **Members manage products too** — fewer hand-offs, but members could re-point a product at another store
   account.
+
+## Amendment 2026-12-06 (v2 rework, decided by Ladislav Soukup)
+
+Additions to the admin-only set: expiring Apple builds, every store-account user read and write, setting or
+clearing a Google account's Developer ID, and setting or clearing a stored Play join link. Members keep production,
+channel, tester and public-link operations and can read the builds list and see and copy a stored join link. The
+service layer refuses a non-admin actor again (`assertAdmin`, and `runAccountAction`), and store-user audit rows are
+hidden from members (ADR-0025).

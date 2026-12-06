@@ -9,6 +9,7 @@ import {
   mergeVersionLabels,
   reviewStateKnown,
   sawApprovedNotPublished,
+  trackNames,
 } from './classify-google';
 import { joinReleases } from './release-stage';
 import type { SnapshotEntry } from './types';
@@ -242,7 +243,7 @@ describe('labels', () => {
 });
 
 describe('classifyGoogle snapshot', () => {
-  it('builds a schema-1 snapshot with the production stage', () => {
+  it('builds a schema-2 snapshot with the production stage', () => {
     const state = aGoogleState({
       packageName: 'com.x',
       tracks: [aTrack({ releases: [rel('1', { status: 'halted', userFraction: null })] })],
@@ -250,7 +251,7 @@ describe('classifyGoogle snapshot', () => {
     });
     const snap = classifyGoogle(state, { ...ctx, durationMs: 7 });
     expect(snap).toMatchObject({
-      schema: 1,
+      schema: 2,
       store: 'google',
       storeAppId: 'sa-g',
       appRef: 'com.x',
@@ -260,6 +261,25 @@ describe('classifyGoogle snapshot', () => {
       google: { tracks: state.tracks, summaries: state.summaries, reviewStateKnown: true, versionLabels: {} },
     });
     expect(snap.apple).toBeUndefined();
+  });
+
+  it('writes snapshot.channels from the tracks and the summaries (carried version labels name releases)', () => {
+    const snap = classifyGoogle(
+      aGoogleState({
+        tracks: [aTrack({ releases: [rel('1', { status: 'completed' })] })],
+        summaries: { production: [sum('production', '1', 'PUBLISHED')], alpha: [sum('alpha', '2', 'IN_REVIEW')] },
+      }),
+      ctx,
+    );
+    expect((snap.channels ?? []).map((c) => [c.key, c.state])).toEqual([
+      ['google:track:production', 'available'],
+      ['google:track:internal', 'empty'],
+      ['google:track:alpha', 'in_review'],
+    ]);
+  });
+
+  it('trackNames is the union of tracks and summary keys', () => {
+    expect(trackNames([aTrack({ track: 'production' })], { alpha: [] })).toEqual(['production', 'alpha']);
   });
 
   it('sawApprovedNotPublished drives the managedPublishing inference', () => {

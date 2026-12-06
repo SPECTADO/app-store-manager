@@ -1,7 +1,7 @@
 'use client';
 
 import { useActionState, useState } from 'react';
-import { saveAppleDraftAction } from '@/app/(app)/products/[productId]/release/apple/actions';
+import { saveAppleDraftAction } from '@/app/(app)/products/[productId]/production/apple/actions';
 import { Alert } from '@/components/ui/alert';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field } from '@/components/ui/field';

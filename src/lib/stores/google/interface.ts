@@ -1,10 +1,14 @@
 import type { IconRead } from '@/lib/stores/icon';
 import type {
   GoogleAppState,
+  PlayBuildInventory,
   PlayCommitResult,
+  PlayDeveloperUser,
+  PlayGrant,
   PlayReleaseContext,
   PlayStatsInput,
   PlayStatsResult,
+  PlayUserCreateInput,
   PromoteInput,
   RolloutInput,
 } from './types';
@@ -37,7 +41,47 @@ export interface GoogleStore {
    * with the read-only Cloud Storage scope only (GCS_READ_SCOPE in google/live/gcs.ts).
    */
   fetchStats(input: PlayStatsInput): Promise<PlayStatsResult>;
+
+  // ── Builds (design v2-rework §2.4) ─────────────────────────────────────────────────────────────────────────
+
+  /** on demand: E{ bundles.list · apks.list · tracks.list }, no commit */
+  listBuilds(pkg: string): Promise<PlayBuildInventory>;
+
+  // ── Developer-account users (design v2-rework §2.4; ADR-0025, account path ADR-0027) ───────────────────────
+
+  /** developer-account users; no edit, no edit lock, ADR-0013 does not apply */
+  listDeveloperUsers(developerId: string): Promise<PlayDeveloperUser[]>;
+  createDeveloperUser(developerId: string, input: PlayUserCreateInput): Promise<PlayDeveloperUser>;
+  updateDeveloperUser(
+    developerId: string,
+    email: string,
+    developerAccountPermissions: string[],
+  ): Promise<PlayDeveloperUser>;
+  deleteDeveloperUser(developerId: string, email: string): Promise<void>;
+  createGrant(developerId: string, email: string, grant: PlayGrant): Promise<PlayGrant>;
+  updateGrant(
+    developerId: string,
+    email: string,
+    packageName: string,
+    appLevelPermissions: string[],
+  ): Promise<PlayGrant>;
+  deleteGrant(developerId: string, email: string, packageName: string): Promise<void>;
 }
 
 /** The stats part of GoogleStore, built separately (LIVE google/live/stats.ts, MOCK mock/google-stats.ts) and spread in. */
 export type GoogleStatsMethods = Pick<GoogleStore, 'fetchStats'>;
+
+/** The builds part of GoogleStore (design v2-rework §2), built separately and spread in. */
+export type GoogleBuildMethods = Pick<GoogleStore, 'listBuilds'>;
+
+/** The developer-account users part of GoogleStore (design v2-rework §2), built separately and spread in. */
+export type GoogleUserMethods = Pick<
+  GoogleStore,
+  | 'listDeveloperUsers'
+  | 'createDeveloperUser'
+  | 'updateDeveloperUser'
+  | 'deleteDeveloperUser'
+  | 'createGrant'
+  | 'updateGrant'
+  | 'deleteGrant'
+>;

@@ -36,7 +36,7 @@ Base URL: `https://androidpublisher.googleapis.com/androidpublisher/v3/` (all pa
 
 - Confirmed from [DISC]: androidpublisher v3 resources are `purchases, generatedapks, grants, applications, orders, reviews, externaltransactions, inappproducts, internalappsharingartifacts, apprecovery, appstorecatalog, appstoreappsreview, monetization, users, appsigning, edits, systemapks`. `applications.*` only has dataSafety, deviceTierConfigs, tracks.releases.list. There is NO "list apps" method in androidpublisher v3.
 - WORKAROUND A (best, new): Play Developer Reporting API `GET https://playdeveloperreporting.googleapis.com/v1beta1/apps:search` "Searches for Apps accessible by the user." Query: `pageSize` (default 50, max 1000), `pageToken`. Response: `{apps:[{name:"apps/{app}", packageName, displayName}], nextPageToken}`. Scope `https://www.googleapis.com/auth/playdeveloperreporting` (different scope; API must be enabled in the GCP project separately). Source: [DISC of playdeveloperreporting v1beta1] https://playdeveloperreporting.googleapis.com/$discovery/rest?version=v1beta1 ; overview https://developers.google.com/play/developer/reporting/overview . Whether it returns apps with no vitals data / draft apps: UNCONFIRMED. Needs "view app quality data" style permission: UNCONFIRMED. v1beta1 = may change.
-- WORKAROUND B: `users.list` `GET developers/{developer}/users` returns users with `grants[].packageName` (empty for drafts); `partial:true` if caller cannot see all. Needs developer ID (from Play Console URL) and permission to manage users; impractical for a least-privilege service account. Incomplete by design.
+- WORKAROUND B: `users.list` `GET developers/{developer}/users` returns users with `grants[].packageName` (empty for drafts); `partial:true` if caller cannot see all. Needs developer ID (from Play Console URL) and permission to manage users; incomplete by design. **Superseded 2026-12-06 (ADR-0025):** it is no longer "impractical": the v2 rework manages store-account users through exactly these calls, as an opt-in escalation (service account with Admin permission, Developer ID stored per account; see the last section). It is still not used to discover apps.
 - WORKAROUND C: edits.insert on a known package name is the validation probe (200 = accessible, 404/403 = not). Delete the edit afterwards (`DELETE edits/{editId}`).
 - Design: UI takes package names manually (primary), with optional "discover via Reporting API" button that suggests package names; validate each with edits.insert/delete probe.
 
@@ -346,3 +346,26 @@ Researched 2026-10-12. Method: discovery doc re-read, developers.google.com refe
   8. 5xx / 503 -> `transient`; retry with backoff.
 - Setup docs: instruct "Users and permissions -> invite service account email -> app permissions". Minimum for dashboard read-only sync: UNCONFIRMED; safe recommendation until probed = "View app information (read-only)" + "View app quality information (read-only)" + "Release apps to testing tracks" (the last because `edits.insert` may need a write-capable role); add "Release to production..." only for accounts that should submit/rollout production; add "Manage testing tracks and edit tester lists" only for tester management. Also: enable Google Play Android Developer API in the service account's GCP project; app needs at least one uploaded build.
 - Sync design change: prefer the edit-free `applications.tracks.releases.list` (if probe confirms view-only works) to avoid invalidating in-flight edits; fall back to insert/tracks.list/delete otherwise.
+
+## v2 rework: developer-account users, grants, artifacts (2026-12-06; ADR-0024, ADR-0025)
+Checked against androidpublisher v3 discovery revision 20261203 (the feasibility check of the rework).
+
+- **Users API (usable).** Resources `users` and `grants`, all under `developers/{developer}` (the Developer ID is the
+  number after `/developers/` in a Play Console URL). `users.list` (`pageSize=-1` for all, `nextPageToken`),
+  `users.create` (`{email, developerAccountPermissions}`), `users.patch` (`updateMask=developerAccountPermissions`),
+  `users.delete`; `grants.create` (`{packageName, appLevelPermissions}`), `grants.patch`
+  (`updateMask=appLevelPermissions`), `grants.delete` (by package). There is no `users.get` and no `grants.list`:
+  every read is `users.list`, with `User.grants` (output only; `packageName` empty = a draft app). `User.partial`
+  is true when the caller cannot manage the user fully (always the owner). `accessState` values INVITED,
+  INVITATION_EXPIRED, ACCESS_GRANTED, ACCESS_EXPIRED; unknown values pass through. The caller needs the account
+  permission Admin (all permissions), `CAN_MANAGE_PERMISSIONS_GLOBAL`; changes can take up to 48 hours. A caller
+  without it gets 403, which the tool turns into a setup hint. The permission enums (developer level, about 20
+  values with the `_GLOBAL` suffix; app level, about 14 values without it) are copied verbatim from the discovery
+  document into a test fixture. UNCONFIRMED until a live run: whether `users.create` sends an invitation, the error
+  shape for a non-admin caller, and whether the service account appears in `users.list`.
+- **Artifacts: no delete.** `bundles.list` and `apks.list` (inside an edit) list artifacts with `versionCode` and
+  `sha256`; there is **no delete or deactivate method for bundles or APKs**, and no upload date. The tool's Play
+  builds page is read-only and says so.
+- **Testers: not in the API.** `edits.testers` exposes only `googleGroups` per track. Individual testers, email
+  lists and the opt-in (join) link of a track are not in the API, so the tool shows the groups read-only and an
+  admin stores the join link by hand (it is never derived from the package name).

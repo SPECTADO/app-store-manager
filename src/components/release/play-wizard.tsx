@@ -1,7 +1,7 @@
 import { ExternalLink } from 'lucide-react';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { updatePlayRolloutAction } from '@/app/(app)/products/[productId]/release/google/actions';
+import { updatePlayRolloutAction } from '@/app/(app)/products/[productId]/production/google/actions';
 import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { buttonClass } from '@/components/ui/button';
@@ -10,7 +10,8 @@ import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { StateBadge } from '@/components/ui/state-badge';
 import { Table, TBody, THead, Td, Th, Tr } from '@/components/ui/table';
-import type { PlayReleaseView, PlayWizardView } from '@/lib/services/google-release';
+import { PlayLive } from '@/components/production/play-live';
+import type { PlayProductionView, PlayReleaseView, PlayWizardView } from '@/lib/services/google-release';
 import { IN_REVIEW_MESSAGE } from '@/lib/stores/errors';
 import { ActionDialog } from './action-dialog';
 import { PlayReleaseForm } from './play-release-form';
@@ -22,7 +23,7 @@ const pct = (f: number | null) => (f === null ? 'unknown' : `${Math.round(f * 10
  * for the allowed operations only, and the new-release form when `startRelease` is allowed. In review, approved
  * but unpublished, and not-sent releases get Play Console guidance and no button (ADR-0013).
  */
-export function PlayWizard({ view }: { view: PlayWizardView }) {
+export function PlayWizard({ view }: { view: PlayWizardView | PlayProductionView }) {
   return (
     <div className="space-y-4">
       <Card>
@@ -43,6 +44,7 @@ export function PlayWizard({ view }: { view: PlayWizardView }) {
             </Link>
           </p>
           <StatusPanel view={view} />
+          {'live' in view ? <PlayLive live={view.live} /> : null}
           <ProductionTable releases={view.production} />
         </CardBody>
       </Card>

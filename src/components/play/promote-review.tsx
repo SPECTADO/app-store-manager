@@ -1,4 +1,4 @@
-import { promoteToTrackAction } from '@/app/(app)/products/[productId]/google/actions';
+import { promoteToTrackAction } from '@/app/(app)/products/[productId]/channels/google/actions';
 import { ConfirmAction } from '@/components/product/confirm-action';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import type { PromoteReview as Review } from '@/lib/services/play-tracks';

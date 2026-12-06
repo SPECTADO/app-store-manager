@@ -14,7 +14,8 @@ export function navItemsFor(role: Actor['role']): NavItem[] {
   if (role === 'admin') {
     items.push(
       { href: '/admin/accounts', label: 'Store accounts' },
-      { href: '/admin/users', label: 'Users' },
+      { href: '/admin/store-users', label: 'Store users' },
+      { href: '/admin/users', label: 'Tool users' },
       { href: '/admin/backup', label: 'Backup' },
     );
   }

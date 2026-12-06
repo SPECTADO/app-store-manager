@@ -36,6 +36,15 @@ export interface AppleContractCtx {
   statsAppId?: string;
   /** instances per report for the fetchStats case (LIVE keeps it small to save calls); default 3 */
   statsMaxInstances?: number;
+  // ── v2 (design v2-rework §7.2); every case that needs one of these skips when it is absent ──────────────────
+  /** an external group for the public-link round trip (LIVE: LIVE_MUTATIONS=1) */
+  publicLinkGroupId?: string;
+  /** a throwaway build for the irreversible expire case (LIVE: LIVE_MUTATIONS=1) */
+  expireBuildId?: string;
+  /** an address for the invite → listed → cancel round trip (LIVE: LIVE_USERS=1) */
+  inviteEmail?: string;
+  /** store-user write cases run only when true (MOCK always; LIVE: LIVE_USERS=1) */
+  users?: boolean;
 }
 
 const iso = z.string().min(1);
@@ -80,7 +89,31 @@ const groupSchema = z.object({
   hasAccessToAllBuilds: z.boolean(),
   publicLinkEnabled: z.boolean(),
   publicLink: z.string().nullable(),
+  publicLinkId: z.string().nullable(),
+  publicLinkLimitEnabled: z.boolean(),
+  publicLinkLimit: z.number().int().nullable(),
 });
+const inventoryBuildSchema = buildSchema.extend({
+  storeVersion: z.object({ id: z.string().min(1), versionString: z.string().min(1), state: z.string() }).nullable(),
+});
+const buildInventorySchema = z.object({
+  builds: z.array(inventoryBuildSchema),
+  groups: z.array(groupSchema),
+  truncated: z.boolean(),
+});
+const visibleAppSchema = z.object({ id: z.string().min(1), name: z.string().nullable() });
+const teamUserShape = {
+  id: z.string().min(1),
+  firstName: z.string().nullable(),
+  lastName: z.string().nullable(),
+  roles: z.array(z.string()),
+  allAppsVisible: z.boolean(),
+  provisioningAllowed: z.boolean(),
+  visibleApps: z.array(visibleAppSchema),
+  visibleAppsTruncated: z.boolean(),
+};
+const teamUserSchema = z.object({ ...teamUserShape, username: z.string().min(1) });
+const teamInvitationSchema = z.object({ ...teamUserShape, email: z.string().min(1), expirationDate: iso.nullable() });
 const testerSchema = z.object({
   id: z.string().min(1),
   email: z.string().nullable(),
@@ -233,6 +266,133 @@ export function appleContract(name: string, setup: () => Promise<AppleContractCt
 
       await ctx.store.removeTester(groupId, tester.id);
       expect((await ctx.store.listGroupTesters(groupId)).some((x) => x.id === tester.id)).toBe(false);
+    });
+
+    // ── v2: builds inventory, version train, public link, expire (design v2-rework §7.2) ───────────────────────
+
+    it('listBuilds: schema, newest first, groups present, nothing the sync read has is missing', async () => {
+      const inv = await ctx.store.listBuilds(ctx.appId);
+      expect(() => buildInventorySchema.parse(inv)).not.toThrow();
+      const dates = inv.builds.map((b) => b.uploadedDate);
+      expect(dates).toEqual([...dates].sort((a, b) => b.localeCompare(a)));
+      const state = await ctx.store.readAppState(ctx.appId);
+      for (const b of state.builds) expect(inv.builds.map((x) => x.id)).toContain(b.id);
+      expect(inv.groups.map((g) => g.id).sort()).toEqual(state.groups.map((g) => g.id).sort());
+    });
+
+    it('listBuilds { groupId } returns exactly that group’s builds; listBetaGroups equals the inventory groups', async () => {
+      const inv = await ctx.store.listBuilds(ctx.appId);
+      expect((await ctx.store.listBetaGroups(ctx.appId)).map((g) => g.id).sort()).toEqual(inv.groups.map((g) => g.id).sort());
+      const groupId = inv.groups.find((g) => inv.builds.some((b) => b.groupIds.includes(g.id)))?.id;
+      if (!groupId) return; // no group holds a build: nothing to filter
+      const filtered = await ctx.store.listBuilds(ctx.appId, { groupId });
+      expect(filtered.builds.length).toBeGreaterThan(0);
+      for (const b of filtered.builds) expect(b.groupIds).toContain(groupId);
+      expect(filtered.builds.map((b) => b.id).sort()).toEqual(
+        inv.builds.filter((b) => b.groupIds.includes(groupId)).map((b) => b.id).sort(),
+      );
+    });
+
+    it('listBuilds × getReleaseContext: the build of the live version carries its storeVersion', async (t) => {
+      const rc = await ctx.store.getReleaseContext(ctx.appId);
+      const live = rc.versions.find((v) => v.state === 'READY_FOR_DISTRIBUTION' && v.build);
+      if (!live?.build) return t.skip();
+      const inv = await ctx.store.listBuilds(ctx.appId);
+      const b = inv.builds.find((x) => x.id === live.build?.id);
+      expect(b, 'the live version’s build is in the inventory').toBeDefined();
+      expect(b?.storeVersion).toMatchObject({ id: live.id, versionString: live.versionString });
+    });
+
+    it('version train: attaching a build of another version string is refused (validation)', async (t) => {
+      if (!ctx.mutations) return t.skip();
+      const rc = await ctx.store.getReleaseContext(ctx.appId);
+      const draft = rc.versions.find((v) => v.state === 'PREPARE_FOR_SUBMISSION');
+      const other = rc.builds.find(
+        (b) =>
+          b.processingState === 'VALID' &&
+          !b.expired &&
+          b.audience === 'APP_STORE_ELIGIBLE' &&
+          b.marketingVersion !== null &&
+          b.marketingVersion !== draft?.versionString,
+      );
+      if (!draft || !other) return t.skip();
+      await expectStoreError(ctx.store.setVersionBuild(draft.id, other.id), ['validation']);
+    });
+
+    it('listTeamUsers / listTeamInvitations: schema, or permission (a key without the Admin role)', async () => {
+      try {
+        const users = await ctx.store.listTeamUsers();
+        expect(() => z.array(teamUserSchema).parse(users)).not.toThrow();
+        const invitations = await ctx.store.listTeamInvitations();
+        expect(() => z.array(teamInvitationSchema).parse(invitations)).not.toThrow();
+      } catch (e) {
+        await expectStoreError(Promise.reject(e), ['permission']);
+      }
+    });
+
+    it('listUserVisibleApps: schema for a listed user, or permission', async (t) => {
+      let users: Awaited<ReturnType<AppleStore['listTeamUsers']>>;
+      try {
+        users = await ctx.store.listTeamUsers();
+      } catch (e) {
+        await expectStoreError(Promise.reject(e), ['permission']);
+        return t.skip();
+      }
+      const user = users.find((u) => !u.allAppsVisible) ?? users[0];
+      if (!user) return t.skip();
+      const apps = await ctx.store.listUserVisibleApps(user.id);
+      expect(() => z.array(visibleAppSchema).parse(apps)).not.toThrow();
+      if (!user.visibleAppsTruncated) expect(apps.map((a) => a.id).sort()).toEqual(user.visibleApps.map((a) => a.id).sort());
+    });
+
+    it('updateGroupPublicLink round trip: set a limit, clear it', async (t) => {
+      if (!ctx.mutations || !ctx.publicLinkGroupId) return t.skip();
+      const groupId = ctx.publicLinkGroupId;
+      const before = (await ctx.store.listBetaGroups(ctx.appId)).find((g) => g.id === groupId);
+      expect(before, 'publicLinkGroupId is a group of the app').toBeDefined();
+      if (!before) return;
+      try {
+        const set = await ctx.store.updateGroupPublicLink(groupId, { limitEnabled: true, limit: 123 });
+        expect(() => groupSchema.parse(set)).not.toThrow();
+        expect(set).toMatchObject({ publicLinkLimitEnabled: true, publicLinkLimit: 123 });
+        const cleared = await ctx.store.updateGroupPublicLink(groupId, { limitEnabled: false });
+        expect(cleared.publicLinkLimitEnabled).toBe(false);
+      } finally {
+        await ctx.store.updateGroupPublicLink(groupId, {
+          limitEnabled: before.publicLinkLimitEnabled,
+          ...(before.publicLinkLimit !== null ? { limit: before.publicLinkLimit } : {}),
+        });
+      }
+    });
+
+    it('expireBuild: the build is expired afterwards (a throwaway build)', async (t) => {
+      if (!ctx.mutations || !ctx.expireBuildId) return t.skip();
+      const id = ctx.expireBuildId;
+      await ctx.store.expireBuild(id);
+      const inv = await ctx.store.listBuilds(ctx.appId);
+      expect(inv.builds.find((b) => b.id === id)?.expired).toBe(true);
+    });
+
+    it('invite → listed → cancel the invitation', async (t) => {
+      if (!ctx.users || !ctx.inviteEmail) return t.skip();
+      const email = ctx.inviteEmail;
+      const inv = await ctx.store.inviteTeamUser({
+        email,
+        firstName: 'Contract',
+        lastName: 'Invitee',
+        roles: ['DEVELOPER'],
+        allAppsVisible: false,
+        provisioningAllowed: false,
+        visibleAppIds: [ctx.appId],
+      });
+      try {
+        expect(() => teamInvitationSchema.parse(inv)).not.toThrow();
+        const listed = await ctx.store.listTeamInvitations();
+        expect(listed.some((i) => i.id === inv.id && i.email.toLowerCase() === email.toLowerCase())).toBe(true);
+      } finally {
+        await ctx.store.cancelTeamInvitation(inv.id);
+      }
+      expect((await ctx.store.listTeamInvitations()).some((i) => i.id === inv.id)).toBe(false);
     });
 
     it('bad credentials → StoreError kind auth|permission', async () => {

@@ -21,9 +21,11 @@ import type {
   PromoteInput,
   RolloutInput,
 } from '@/lib/stores/google/types';
+import { createPlayBuildMethods, readApks, readBundles } from './builds';
 import { type PlayClient, type TokenProvider, createPlayClient, seg } from './client';
 import { type EditHandle, editSession } from './edit-session';
 import { createPlayStatsMethods } from './stats';
+import { createPlayUserMethods } from './users';
 
 /**
  * LIVE GoogleStore over androidpublisher v3 (store-adapter.md §2.1). Built only by stores/registry.ts, which caches
@@ -77,9 +79,6 @@ const releasesListSchema = z.object({
       }),
     )
     .optional(),
-});
-const bundlesSchema = z.object({
-  bundles: z.array(z.object({ versionCode: versionCodeSchema, sha256: z.string().optional() })).optional(),
 });
 const listingsSchema = z.object({ listings: z.array(z.object({ language: z.string() })).optional() });
 const detailsSchema = z.object({ defaultLanguage: z.string().optional() });
@@ -264,6 +263,8 @@ export function createLiveGoogleStore(opts: LiveGoogleOptions): GoogleStore {
 
   return {
     ...createPlayStatsMethods(opts),
+    ...createPlayBuildMethods({ session, readTracks }),
+    ...createPlayUserMethods(client),
 
     async testConnection() {
       await client.accessToken('testConnection');
@@ -313,12 +314,11 @@ export function createLiveGoogleStore(opts: LiveGoogleOptions): GoogleStore {
       const op = 'getReleaseContext';
       const read = await session(pkg, op, async (edit) => {
         const tracks = await readTracks(op, edit);
-        const bundles = (parse(op, 'edits.bundles.list', bundlesSchema, await edit.get('bundles', 'bundles')).bundles ?? []).map(
-          (b) => ({ versionCode: b.versionCode, sha256: b.sha256 ?? '' }),
-        );
+        const bundles = await readBundles(op, edit);
+        const apks = await readApks(op, edit);
         const languages = await readLanguages(op, edit);
         const details = parse(op, 'edits.details.get', detailsSchema, await edit.get('details', 'details'));
-        return { tracks, bundles, languages, defaultLanguage: details.defaultLanguage ?? null };
+        return { tracks, bundles, apks, languages, defaultLanguage: details.defaultLanguage ?? null };
       });
       const productionSummaries = await listReleases(op, pkg, 'production');
       return { ...read, productionSummaries };

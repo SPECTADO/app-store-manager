@@ -2,14 +2,28 @@ import { and, eq, gte } from 'drizzle-orm';
 import { auditLog, snapshots } from '@/db/schema';
 import { GuardError } from '@/lib/actions/result';
 import { db } from '@/lib/db';
-import { allowedBuildActions } from '@/lib/domain/release-stage';
+import { testflightBuildSlot } from '@/lib/domain/channels';
+import {
+  allowedBuildActions,
+  groupSendRefusal,
+  needsBetaReview,
+  publicLinkRefusal,
+} from '@/lib/domain/release-stage';
 import type { TestFlightBuildAction } from '@/lib/domain/types';
 import type { AppleStore } from '@/lib/stores/apple/interface';
-import type { AppleAppState, AppleBetaGroup, AppleBuild, AppleTester } from '@/lib/stores/apple/types';
-import { isStoreError } from '@/lib/stores/errors';
-import type { Actor, AppleSnapshotState } from '@/lib/domain/types';
-import { assertAllowed, loadStoreApp, runStoreAction, storeFor } from './common';
-import type { LoadedStoreApp } from './common';
+import type {
+  AppleAppState,
+  AppleBetaGroup,
+  AppleBuild,
+  ApplePublicLinkPatch,
+  AppleTeamUser,
+  AppleTester,
+  AppleTesterInput,
+} from '@/lib/stores/apple/types';
+import { isStoreError, storeErrorMessage, StoreError } from '@/lib/stores/errors';
+import type { Actor, AppleSnapshotState, ChannelRow, ChannelSlot } from '@/lib/domain/types';
+import { assertAllowed, loadStoreApp, runStoreAction, runStoreBatch, storeFor } from './common';
+import type { BatchItemResult, LoadedStoreApp } from './common';
 
 /**
  * TestFlight services (screens.md §3, domain-model.md §5.3). Every mutation re-reads the app from the store,
@@ -232,38 +246,19 @@ export async function declareEncryption(
 
 export const NOT_AN_ASC_USER = 'Not an App Store Connect user: invite them in Users and Access first';
 
+/** Single-tester add (kept for the old callers): one `addTesters` batch of one, a non-ok result thrown. */
 export async function addTester(
   actor: Actor,
   input: { storeAppId: string; groupId: string; email: string; firstName?: string; lastName?: string },
 ): Promise<void> {
-  const group = snapshotApple(input.storeAppId)?.groups.find((g) => g.id === input.groupId);
-  await runStoreAction({
-    actor,
-    storeAppId: input.storeAppId,
-    store: 'apple',
-    action: 'apple.tf.tester_add',
-    target: (l) => `${l.product.name} · TestFlight '${group?.name ?? input.groupId}' ← ${input.email}`,
-    params: { groupId: input.groupId, groupName: group?.name },
-    async check({ loaded, store }) {
-      const state = await store.readAppState(loaded.app.storeRef);
-      const g = state.groups.find((x) => x.id === input.groupId);
-      if (!g) throw new GuardError('This TestFlight group no longer exists');
-      if (g.isInternal) {
-        try {
-          if ((await store.findAscUser(input.email)) === null) throw new GuardError(NOT_AN_ASC_USER);
-        } catch (e) {
-          // A key without Users and Access permission cannot run the precheck: rely on Apple's mapped 409 instead.
-          if (!(isStoreError(e) && e.kind === 'permission')) throw e;
-        }
-      }
-    },
-    run: async ({ loaded, store }) =>
-      store.addTester(loaded.app.storeRef, input.groupId, {
-        email: input.email,
-        ...(input.firstName ? { firstName: input.firstName } : {}),
-        ...(input.lastName ? { lastName: input.lastName } : {}),
-      }),
-  });
+  const { storeAppId, groupId, ...tester } = input;
+  const [result] = await addTesters(actor, { storeAppId, groupId, testers: [tester] });
+  if (!result || result.status === 'ok') return;
+  if (result.status === 'error' && result.kind !== 'internal') {
+    throw new StoreError({ kind: result.kind, store: 'apple', op: 'addTester', message: result.message });
+  }
+  if (result.status === 'error') throw new Error(result.message);
+  throw new GuardError(result.message);
 }
 
 export async function removeTester(
@@ -327,4 +322,275 @@ export function buildRowActions(
 /** C2 token of declareEncryption: the build number, from the last snapshot; null when the build is unknown. */
 export function encryptionConfirmToken(storeAppId: string, buildId: string): string | null {
   return snapshotApple(storeAppId)?.builds.find((b) => b.id === buildId)?.number ?? null;
+}
+
+
+// ── Channels, testers and public link (design v2-rework §4.5) ──────────────────────────────────────────────
+
+export const NEWEST_BUILDS_ONLY = 'Build not found among the newest 200: use the Builds page';
+/** Candidates whose adapter precheck the channel page runs (3 store calls each); the action checks again. */
+const PRECHECK_LIMIT = 8;
+
+export interface AppleChannelListView {
+  /** false = the app has no snapshot yet */
+  synced: boolean;
+  /** every Apple row of `snapshot.channels ?? []`, production first */
+  rows: ChannelRow[];
+}
+
+/** The channel list: read from the stored snapshot, no store call. */
+export function getAppleChannelList(storeAppId: string): AppleChannelListView {
+  const row = db().select().from(snapshots).where(eq(snapshots.storeAppId, storeAppId)).get();
+  return { synced: !!row?.data, rows: (row?.data?.channels ?? []).filter((r) => r.store === 'apple') };
+}
+
+export type GroupSendStep = 'addBuildToGroup' | 'submitBetaReview';
+
+/**
+ * What sending a build to a group does: the steps (add unless already in the group, plus Beta App Review when the
+ * build needs it) or the reason it is refused. A build already in the group that still needs its review plans only
+ * the submit (resume after a failed submit). Pure.
+ */
+export function planGroupSend(
+  build: AppleBuild,
+  group: AppleBetaGroup,
+  siblings: readonly AppleBuild[],
+): { steps: GroupSendStep[]; refusal: string | null } {
+  const inGroup = build.groupIds.includes(group.id);
+  const probe = inGroup ? { ...build, groupIds: build.groupIds.filter((id) => id !== group.id) } : build;
+  const refusal = groupSendRefusal(probe, group, siblings);
+  if (refusal) return { steps: [], refusal };
+  const steps: GroupSendStep[] = [];
+  if (!inGroup) steps.push('addBuildToGroup');
+  if (needsBetaReview(build, group)) steps.push('submitBetaReview');
+  return steps.length === 0 ? { steps, refusal: 'Already in this group' } : { steps, refusal: null };
+}
+
+export interface ChannelBuildRow {
+  build: AppleBuild;
+  slot: ChannelSlot;
+}
+
+export interface SendCandidate {
+  build: AppleBuild;
+  steps: GroupSendStep[];
+  /** null = can be sent */
+  refusal: string | null;
+  /** precheck of the planned beta review; null = not planned or not read */
+  review: BetaReviewInfo | null;
+}
+
+export interface AppleChannelView {
+  group: AppleBetaGroup;
+  /** the builds in the group with their state in it */
+  builds: ChannelBuildRow[];
+  /** the newest 200 builds with what sending each to this group would do; empty for an all-builds group */
+  candidates: SendCandidate[];
+  /** null + testersError = the read failed */
+  testers: AppleTester[] | null;
+  testersError: string | null;
+}
+
+/** Fresh read of one beta group: its builds, its testers, and the "Send a build" picker (newest 200 builds). */
+export async function getAppleChannel(
+  storeAppId: string,
+  groupId: string,
+  now: () => number = Date.now,
+): Promise<AppleChannelView> {
+  const loaded = await loadStoreApp(storeAppId);
+  const store = appleStoreOf(loaded);
+  const appId = loaded.app.storeRef;
+  const [inGroup, testers] = await Promise.all([
+    store.listBuilds(appId, { groupId }),
+    store.listGroupTesters(groupId).then(
+      (t) => ({ list: t, error: null }),
+      (e: unknown) => ({
+        list: null,
+        error: isStoreError(e) ? storeErrorMessage(e.toJSON()) : 'Could not read the testers',
+      }),
+    ),
+  ]);
+  const group = inGroup.groups.find((g) => g.id === groupId);
+  if (!group) throw new GuardError('Unknown TestFlight group for this app');
+
+  const newest = await store.listBuilds(appId, { maxPages: 1 });
+  const slotsOf = (builds: readonly AppleBuild[]): ChannelBuildRow[] =>
+    builds.map((build) => ({ build, slot: testflightBuildSlot(build, group) }));
+  if (group.hasAccessToAllBuilds) {
+    const members = newest.builds.filter(
+      (b) => !b.expired && (b.processingState === 'PROCESSING' || b.processingState === 'VALID'),
+    );
+    return { group, builds: slotsOf(members), candidates: [], testers: testers.list, testersError: testers.error };
+  }
+
+  const submissions = submissionsLast24h(storeAppId, now());
+  const candidates: SendCandidate[] = newest.builds.map((build) => ({
+    build,
+    ...planGroupSend(build, group, newest.builds),
+    review: null,
+  }));
+  const reviewable = candidates.filter((c) => c.steps.includes('submitBetaReview')).slice(0, PRECHECK_LIMIT);
+  await Promise.all(
+    reviewable.map(async (c) => {
+      try {
+        const precheck = await store.betaReviewPrecheck(appId, c.build.id);
+        c.review = {
+          blockers: [...precheck.blockers],
+          warnings: [...precheck.warnings, ...betaReviewWarnings(newest.builds, c.build, submissions)],
+        };
+      } catch {
+        // not checked: the action runs the precheck again before any write
+      }
+    }),
+  );
+  return { group, builds: slotsOf(inGroup.builds), candidates, testers: testers.list, testersError: testers.error };
+}
+
+/**
+ * One action for "send this build to this group": add it (unless it is there) and, for an external group that needs
+ * it, submit it for Beta App Review. Every refusal (including the precheck blockers of the review) comes before the
+ * first write; calling it again after a failed submit plans only the submit.
+ */
+export async function sendBuildToGroup(
+  actor: Actor,
+  input: BuildGroupInput,
+): Promise<{ betaReview: 'submitted' | 'not_needed' }> {
+  const names = labels(input.storeAppId, input.buildId, input.groupId);
+  let steps: GroupSendStep[] = [];
+  const params: Record<string, unknown> = {
+    buildId: input.buildId,
+    version: names.version,
+    buildNumber: names.buildNumber,
+    groupId: input.groupId,
+    groupName: names.group,
+  };
+  return runStoreAction({
+    actor,
+    storeAppId: input.storeAppId,
+    store: 'apple',
+    action: 'apple.tf.build_add',
+    target: (l) => `${l.product.name} · TestFlight '${names.group}' ← ${names.build}`,
+    params,
+    async check({ loaded, store }) {
+      const inventory = await store.listBuilds(loaded.app.storeRef, { maxPages: 1 });
+      const build = inventory.builds.find((b) => b.id === input.buildId);
+      if (!build) throw new GuardError(NEWEST_BUILDS_ONLY);
+      const group = inventory.groups.find((g) => g.id === input.groupId);
+      if (!group) throw new GuardError('This TestFlight group no longer exists');
+      const plan = planGroupSend(build, group, inventory.builds);
+      if (plan.refusal) throw new GuardError(plan.refusal);
+      if (plan.steps.includes('submitBetaReview')) {
+        const precheck = await store.betaReviewPrecheck(loaded.app.storeRef, input.buildId);
+        if (precheck.blockers.length > 0) {
+          throw new GuardError(`Beta review is blocked: ${precheck.blockers.join('; ')}`);
+        }
+      }
+      steps = plan.steps;
+      params.steps = steps;
+      params.betaReview = steps.includes('submitBetaReview') ? 'submitted' : 'not_needed';
+      params.version = build.marketingVersion ?? params.version;
+      params.buildNumber = build.number;
+    },
+    async run({ store, onProgress }) {
+      const planned = [...steps];
+      const done: GroupSendStep[] = [];
+      for (const step of planned) {
+        try {
+          if (step === 'addBuildToGroup') await store.addBuildToGroup(input.groupId, input.buildId);
+          else await store.submitBetaReview(input.buildId);
+        } catch (e) {
+          await onProgress({ planned, done: [...done], failedStep: step });
+          throw e;
+        }
+        done.push(step);
+        await onProgress({ planned, done: [...done] });
+      }
+      return { betaReview: planned.includes('submitBetaReview') ? ('submitted' as const) : ('not_needed' as const) };
+    },
+  });
+}
+
+/** ASC users that may be added to an internal group: a team user with access to the app. Unknown = Apple decides. */
+function canJoinInternalGroup(users: readonly AppleTeamUser[], email: string, appId: string): boolean {
+  const user = users.find((u) => u.username.toLowerCase() === email.toLowerCase());
+  if (!user) return false;
+  if (user.allAppsVisible || user.visibleApps.some((a) => a.id === appId)) return true;
+  return user.visibleAppsTruncated; // only the first 50 apps are known: not provably without access
+}
+
+interface TesterBatch {
+  group: AppleBetaGroup;
+  appId: string;
+  /** null = no precheck (external group, or the key may not list users) */
+  users: AppleTeamUser[] | null;
+}
+
+/** Adds testers to a group: one audit row per email, internal groups prechecked against the team users. */
+export function addTesters(
+  actor: Actor,
+  input: { storeAppId: string; groupId: string; testers: AppleTesterInput[] },
+): Promise<BatchItemResult<AppleTesterInput, AppleTester>[]> {
+  const names = labels(input.storeAppId, '', input.groupId);
+  return runStoreBatch<'apple', AppleTesterInput, TesterBatch, AppleTester>({
+    actor,
+    storeAppId: input.storeAppId,
+    store: 'apple',
+    action: 'apple.tf.tester_add',
+    items: input.testers,
+    async prepare({ loaded, store }) {
+      const appId = loaded.app.storeRef;
+      const group = (await store.listBetaGroups(appId)).find((g) => g.id === input.groupId);
+      if (!group) throw new GuardError('This TestFlight group no longer exists');
+      if (!group.isInternal) return { group, appId, users: null };
+      try {
+        return { group, appId, users: await store.listTeamUsers() };
+      } catch (e) {
+        // A key without Users and Access permission cannot run the precheck: rely on Apple's mapped 409 instead.
+        if (isStoreError(e) && e.kind === 'permission') return { group, appId, users: null };
+        throw e;
+      }
+    },
+    guard: (item, p) =>
+      p.group.isInternal && p.users && !canJoinInternalGroup(p.users, item.email, p.appId) ? NOT_AN_ASC_USER : null,
+    target: (item, l, p) => `${l.product.name} · TestFlight '${p.group.name}' ← ${item.email}`,
+    params: (_item, p) => ({ groupId: p.group.id, groupName: p.group.name || names.group }),
+    run: (item, { loaded, store }) =>
+      store.addTester(loaded.app.storeRef, input.groupId, {
+        email: item.email,
+        ...(item.firstName ? { firstName: item.firstName } : {}),
+        ...(item.lastName ? { lastName: item.lastName } : {}),
+      }),
+  });
+}
+
+/** Enable / disable the public link of an external group, or change its tester limit. */
+export async function setPublicLink(
+  actor: Actor,
+  input: { storeAppId: string; groupId: string; patch: ApplePublicLinkPatch },
+): Promise<void> {
+  const names = labels(input.storeAppId, '', input.groupId);
+  const { patch } = input;
+  await runStoreAction({
+    actor,
+    storeAppId: input.storeAppId,
+    store: 'apple',
+    action: 'apple.tf.public_link_set',
+    target: (l) => `${l.product.name} · TestFlight '${names.group}' public link`,
+    params: {
+      groupId: input.groupId,
+      groupName: names.group,
+      ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+      ...(patch.limitEnabled !== undefined ? { limitEnabled: patch.limitEnabled } : {}),
+      ...(patch.limit !== undefined ? { limit: patch.limit } : {}),
+    },
+    async check({ loaded, store }) {
+      const group = (await store.listBetaGroups(loaded.app.storeRef)).find((g) => g.id === input.groupId);
+      if (!group) throw new GuardError('This TestFlight group no longer exists');
+      const refusal = publicLinkRefusal(group, patch);
+      if (refusal) throw new GuardError(refusal);
+    },
+    run: async ({ store }) => {
+      await store.updateGroupPublicLink(input.groupId, patch);
+    },
+  });
 }

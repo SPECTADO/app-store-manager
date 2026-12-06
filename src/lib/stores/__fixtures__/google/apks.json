@@ -1,0 +1,6 @@
+{
+  "kind": "androidpublisher#apksListResponse",
+  "apks": [
+    { "versionCode": 300, "binary": { "sha1": "aa11", "sha256": "5d41402abc4b2a76b9719d911017c5925d41402abc4b2a76b9719d911017c592" } }
+  ]
+}

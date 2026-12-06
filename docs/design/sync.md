@@ -115,7 +115,7 @@ review is seen only in `releases.list` and classified from its summary alone (do
 Future (after the live probe, research §D): if `releases.list` works for view-only accounts and is complete
 enough, drop the edit trio from sync. Not in v1.
 
-## 4. Snapshot JSON (`snapshots.data`, `StoreSnapshot`, schema 1)
+## 4. Snapshot JSON (`snapshots.data`, `StoreSnapshot`; schema 1 as described here, schema 2 adds `channels`, §11)
 ```ts
 interface StoreSnapshot {
   schema: 1;
@@ -235,3 +235,23 @@ shutdown waits for it. Due: an app with no `app_icons` row, `ok`/`none` attempte
 `auth`/`rate_limited` stops the account for this run. Each app calls `readIcon(ref, sourceKey)` once. An icon
 download replaces the bytes and sets `fetched_at`; `none` clears them; `error` keeps them. Icon failures are only
 logged: they never change snapshots, account health or the cycle counts.
+
+## 11. v2 rework (2026-12-06; [v2-rework.md](v2-rework.md) §3.3, §3.6, ADR-0026)
+- **Call B filter.** Apple call B now filters `filter[processingState]=PROCESSING,VALID` (it was `VALID`), so a
+  build that is still processing shows as `processing` in its channel. Calls B and C parse the three public-link
+  fields (`publicLinkId`, `publicLinkLimitEnabled`, `publicLinkLimit`; call B adds them to `fields[betaGroups]`).
+  Still three calls per app; the budget of §5 is unchanged. Sync never reads the builds inventory (`listBuilds`),
+  the store users or the join links: those are on-demand reads (ADR-0015) or DB rows.
+- **Snapshot schema 2.** `StoreSnapshot.schema` is `2` and the snapshot gains `channels?: ChannelRow[]`, written by
+  `classifyApple` and `classifyGoogle` (domain-model.md §8.1). `entries`, `stage` and the `attention` column keep
+  their meaning. Readers use `snapshot.channels ?? []`.
+- **Reclassify.** Boot `reclassifyAll` rewrites every row with a lower schema version; no SQL migration touches
+  `snapshots`. A schema-1 row holds everything `channels` needs (`apple.versions/builds/groups`,
+  `google.tracks/summaries`). Stored groups get default link fields before classifying. A row whose reclassify
+  failed stays on schema 1 without `channels` (ADR-0012) and the next sync rewrites it. A restore of an older
+  backup runs the same reclassify.
+- **Health writes.** `account.health` is one JSON column written by several paths, so every write is a
+  transactional read-modify-write through `patchAccountHealth` (`src/lib/sync/account-health.ts`), including the
+  two writes of `sync-app.ts` and `run-all.ts`. A `usersAccess` written by a store-user read during a sync
+  survives the sync's own health write. `usersAccess` never affects sync health or `lastError`; replacing the
+  account secret clears it.

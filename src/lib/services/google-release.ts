@@ -4,17 +4,19 @@ import { products, snapshots, storeApps } from '@/db/schema';
 import type { ProductRow, StoreAppRow } from '@/db/schema';
 import { GuardError } from '@/lib/actions/result';
 import { db } from '@/lib/db';
-import { type PlayCandidate, defaultReleaseCandidate, playCandidates } from '@/lib/domain/play-candidates';
+import { playReleaseSlot } from '@/lib/domain/channels';
+import { type PlayCandidate, defaultReleaseCandidate, playCandidates, playSendEligibility } from '@/lib/domain/play-candidates';
 import {
   type JoinedRelease,
   type PlayStageDetail,
   allowedPlayActions,
   derivePlayStage,
   joinReleases,
+  compareVersionCodes,
   maxVersionCode,
   playRawState,
 } from '@/lib/domain/release-stage';
-import type { Actor, ManagedPublishing, PlayReleaseAction, PlayReleaseStage } from '@/lib/domain/types';
+import type { Actor, ChannelState, ManagedPublishing, PlayReleaseAction, PlayReleaseStage } from '@/lib/domain/types';
 import { IN_REVIEW_MESSAGE } from '@/lib/stores/errors';
 import { type PlanContext, planTrackUpdate, releaseKey } from '@/lib/stores/google/plan-track-update';
 import type {
@@ -88,8 +90,12 @@ export interface PlayCandidateView {
   label: string;
   where: string;
   name: string | null;
+  /** an app bundle (AAB) or an APK */
+  type: 'bundle' | 'apk';
   /** existing notes (first language) for the prefill */
   notes: string;
+  /** why this build cannot be sent to production now (`playSendEligibility`); null = eligible */
+  ineligible: string | null;
 }
 
 export interface PlayWizardView {
@@ -123,6 +129,29 @@ export interface PlayWizardMeta {
   packageName: string;
   managedPublishing: ManagedPublishing;
   versionLabels: Record<string, string>;
+}
+
+/** One release of the production track that users have (or are getting): fully live, rolling out or halted. */
+export interface PlayLiveRelease {
+  key: string;
+  versionCodes: string[];
+  /** release name (falls back to the snapshot label, then "build N") */
+  name: string | null;
+  /** highest versionCode */
+  build: string | null;
+  state: Exclude<ChannelState, 'empty'>;
+  rawState: string;
+  /** raw Play lifecycle of the release summary */
+  lifecycle: PlayLifecycle | null;
+  /** 0..1 while a staged rollout runs or is halted */
+  fraction: number | null;
+  hint: string | null;
+}
+
+/** Everything the production page needs: the wizard view plus the live releases (design v2-rework §4.4). */
+export interface PlayProductionView extends PlayWizardView {
+  /** the fully live release and, during a staged rollout, the rolling one next to it (newest first) */
+  live: PlayLiveRelease[];
 }
 
 const pct = (f: number) => `${Math.round(f * 1000) / 10} %`;
@@ -175,7 +204,7 @@ function productionReleases(context: PlayReleaseContext): PlayTrackRelease[] {
 }
 
 function planContext(context: PlayReleaseContext, dryRun: boolean): PlanContext {
-  const candidates = playCandidates({ tracks: context.tracks, bundles: context.bundles }).map((c) => c.versionCode);
+  const candidates = playCandidates({ tracks: context.tracks, bundles: context.bundles, apks: context.apks }).map((c) => c.versionCode);
   return {
     languages: [...context.languages],
     candidates,
@@ -189,8 +218,16 @@ function freshStage(context: PlayReleaseContext): PlayStageDetail {
   return derivePlayStage({ releases: productionReleases(context), summaries: context.productionSummaries });
 }
 
-function candidateView(c: PlayCandidate): PlayCandidateView {
-  return { versionCode: c.versionCode, label: c.label, where: c.where, name: c.name, notes: c.releaseNotes[0]?.text ?? '' };
+function candidateView(c: PlayCandidate, production: readonly PlayTrackRelease[]): PlayCandidateView {
+  return {
+    versionCode: c.versionCode,
+    label: c.label,
+    where: c.where,
+    name: c.name,
+    type: c.type,
+    notes: c.releaseNotes[0]?.text ?? '',
+    ineligible: playSendEligibility(c, production)?.text ?? null,
+  };
 }
 
 export function buildPlayWizardView(context: PlayReleaseContext, meta: PlayWizardMeta): PlayWizardView {
@@ -199,10 +236,10 @@ export function buildPlayWizardView(context: PlayReleaseContext, meta: PlayWizar
   const releases = productionReleases(context);
   const joined = joinReleases(releases, context.productionSummaries);
   const candidates = playCandidates(
-    { tracks: context.tracks, bundles: context.bundles, productionSummaries: context.productionSummaries },
+    { tracks: context.tracks, bundles: context.bundles, apks: context.apks, productionSummaries: context.productionSummaries },
     versionLabels,
   );
-  const fallback = defaultReleaseCandidate(candidates);
+  const fallback = defaultReleaseCandidate(candidates.filter((c) => playSendEligibility(c, releases) === null)) ?? defaultReleaseCandidate(candidates);
 
   let superseded: PlayReleaseView[] = [];
   let retiredOnFull: PlayReleaseView[] = [];
@@ -224,12 +261,52 @@ export function buildPlayWizardView(context: PlayReleaseContext, meta: PlayWizar
     allowed: allowedPlayActions(stage.stage),
     pending: stage.pending ? joinedView(stage.pending, versionLabels) : null,
     production: joined.map((j) => joinedView(j, versionLabels)),
-    candidates: candidates.map(candidateView),
+    candidates: candidates.map((c) => candidateView(c, releases)),
     defaultVersionCode: fallback?.versionCode ?? null,
     languages: [...context.languages],
     dryRun: { superseded, retiredOnFull },
     expectSuperseded: superseded.map((s) => s.key),
   };
+}
+
+const LIVE_STATES: readonly ChannelState[] = ['available', 'rolling_out', 'halted'];
+
+/** The wizard view plus the live releases, each mapped by `playReleaseSlot` (never a second table of states). */
+export function buildPlayProductionView(context: PlayReleaseContext, meta: PlayWizardMeta): PlayProductionView {
+  const labels = meta.versionLabels;
+  const joined = joinReleases(productionReleases(context), context.productionSummaries);
+  const live = joined
+    .map((j) => ({ j, slot: playReleaseSlot(j, labels) }))
+    .filter(({ slot }) => LIVE_STATES.includes(slot.state))
+    .sort((a, b) => compareVersionCodes(b.j.maxVersionCode, a.j.maxVersionCode))
+    .map(({ j, slot }): PlayLiveRelease => ({
+      key: releaseKey(j),
+      versionCodes: [...j.versionCodes],
+      name: slot.version,
+      build: slot.build,
+      state: slot.state,
+      rawState: slot.rawState,
+      lifecycle: j.summary?.lifecycle ?? null,
+      fraction: j.release?.userFraction ?? null,
+      hint: slot.hint ?? null,
+    }));
+  return { ...buildPlayWizardView(context, meta), live };
+}
+
+/** Fresh release context (one edit) → production view. Throws GuardError for an unknown / non-Google app. */
+export async function getPlayProduction(storeAppId: string): Promise<PlayProductionView> {
+  const loaded = await loadStoreApp(storeAppId);
+  if (loaded.app.store !== 'google') throw new GuardError('This is not a Google Play app');
+  const context = await registry.google(loaded.account).getReleaseContext(loaded.app.storeRef);
+  return buildPlayProductionView(context, {
+    storeAppId: loaded.app.id,
+    productId: loaded.product.id,
+    productName: loaded.product.name,
+    appName: loaded.app.name,
+    packageName: loaded.app.storeRef,
+    managedPublishing: loaded.app.managedPublishing,
+    versionLabels: snapshotVersionLabels(loaded.app.id),
+  });
 }
 
 /** Fresh release context (one edit) → wizard view. Throws GuardError for an unknown / non-Google app. */
@@ -254,7 +331,7 @@ const target = (what: string) => (l: LoadedStoreApp) => `${l.product.name} · Pl
 
 const STALE = 'The release changed since the page was loaded: reload the wizard';
 
-/** C2 (screens.md §2): the typed token must equal the package name. */
+/** C2 (screens.md §2): the typed token must equal the package name. Required when a release is superseded or completed. */
 export function assertPackageConfirm(packageName: string, confirm: string | undefined): void {
   if (!z.literal(packageName).safeParse(confirm).success) throw new GuardError(`Type "${packageName}" exactly to confirm`);
 }
@@ -288,12 +365,21 @@ export interface SubmitPlayReleaseInput {
   percent?: number;
   /** releaseKeys of the releases the user saw in the dry-run and confirmed */
   expectSuperseded: string[];
-  /** C2 token: the package name */
-  confirm: string | undefined;
+  /** C2 token (the package name): required only when the fresh plan supersedes a release; otherwise ignored */
+  confirm?: string | undefined;
 }
 
-/** Start a production release (= commit = sent for review). Supersedes the pending release(s) as confirmed. */
-export async function submitPlayRelease(actor: Actor, storeAppId: string, input: SubmitPlayReleaseInput): Promise<PlayCommitResult> {
+/** Kept for the old route and flow tests; the one-step send is `sendPlayBuildToProduction`. */
+export function submitPlayRelease(actor: Actor, storeAppId: string, input: SubmitPlayReleaseInput): Promise<PlayCommitResult> {
+  return sendPlayBuildToProduction(actor, storeAppId, input);
+}
+
+/**
+ * Start a production release (= commit = sent for review). Supersedes the pending release(s) as confirmed. Same
+ * audited path as before (`google.release.submit`); the build must be eligible (`playSendEligibility`) and the typed
+ * package name is required only when the fresh plan supersedes at least one release (ADR-0013), else C1.
+ */
+export async function sendPlayBuildToProduction(actor: Actor, storeAppId: string, input: SubmitPlayReleaseInput): Promise<PlayCommitResult> {
   const status = input.mode === 'full' ? 'completed' : 'inProgress';
   const fraction = input.mode === 'staged' && input.percent !== undefined ? percentToFraction(input.percent) : undefined;
   const intent: PromoteInput = {
@@ -321,14 +407,21 @@ export async function submitPlayRelease(actor: Actor, storeAppId: string, input:
     target: target(`release ${input.versionCode}`),
     params,
     check: async ({ loaded, store }) => {
-      assertPackageConfirm(loaded.app.storeRef, input.confirm);
       const context = await store.getReleaseContext(loaded.app.storeRef);
       const { stage } = freshStage(context);
       assertAllowed(allowedPlayActions(stage), 'startRelease', startRefusal(stage));
+      const labels = snapshotVersionLabels(loaded.app.id);
+      const candidate = playCandidates(
+        { tracks: context.tracks, bundles: context.bundles, apks: context.apks, productionSummaries: context.productionSummaries },
+        labels,
+      ).find((c) => c.versionCode === input.versionCode);
+      const ineligible = candidate ? playSendEligibility(candidate, productionReleases(context)) : null;
+      if (ineligible) throw new GuardError(ineligible.text);
       // Same planner as the adapter, on the fresh read: an unknown build or a changed supersede list is refused here.
       const plan = planTrackUpdate(productionReleases(context), intent, planContext(context, false));
       const joined = joinReleases(productionReleases(context), context.productionSummaries);
-      params.superseded = plan.superseded.map((r) => plannedView(r, joined, snapshotVersionLabels(loaded.app.id)).description);
+      params.superseded = plan.superseded.map((r) => plannedView(r, joined, labels).description);
+      if (plan.superseded.length > 0) assertPackageConfirm(loaded.app.storeRef, input.confirm);
     },
     run: ({ loaded, store }) => store.promote(loaded.app.storeRef, intent),
   });

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { MOCK_GOOGLE_CLIENT_EMAIL } from './credentials';
 import { FIXTURE_IDS, MOCK_STATS, mockStatValue, seedFixture } from './fixture';
 
 describe('seed fixture (raw store state)', () => {
@@ -60,7 +61,14 @@ describe('seed fixture (raw store state)', () => {
     const statuses = Object.values(seed.google).flatMap((g) => g.tracks.flatMap((t) => t.releases.map((r) => r.status)));
     for (const s of ['completed', 'inProgress', 'halted']) expect(statuses).toContain(s);
     expect(seed.google[FIXTURE_IDS.google.scanner]?.managedPublishing).toBe(true);
-    expect(seed.google[FIXTURE_IDS.google.tickets]?.tracks.map((t) => t.track)).toEqual(['production', 'beta', 'alpha', 'internal', 'wear:production']);
+    expect(seed.google[FIXTURE_IDS.google.tickets]?.tracks.map((t) => t.track)).toEqual([
+      'production',
+      'beta',
+      'alpha',
+      'partners',
+      'internal',
+      'wear:production',
+    ]);
   });
 
   it('seeds usage stats per design §8 (Apple per app id, Google per package)', () => {
@@ -82,6 +90,95 @@ describe('seed fixture (raw store state)', () => {
     });
     expect(MOCK_STATS.bucketForbidden).toMatch(/^pubsite_prod_rev_\d+$/);
     expect(MOCK_STATS.bucketNotFound).toMatch(/^pubsite_prod_rev_\d+$/);
+  });
+});
+
+describe('v2 seed (design v2-rework §2.5)', () => {
+  it('Acme Tickets has inventory-only builds: processing (newest), internal-only, expired, invalid', () => {
+    const tickets = seedFixture().apple[FIXTURE_IDS.apple.tickets];
+    const byId = (id: string) => tickets?.builds.find((b) => b.id === id);
+    const newest = [...(tickets?.builds ?? [])].sort((a, b) => b.uploadedDate.localeCompare(a.uploadedDate))[0];
+    expect(newest?.id).toBe('b-t-430');
+    expect(byId('b-t-430')).toMatchObject({ processingState: 'PROCESSING', expired: false });
+    expect(byId('b-t-418')).toMatchObject({ processingState: 'VALID', audience: 'INTERNAL_ONLY', expired: false });
+    expect(byId('b-t-360')).toMatchObject({ processingState: 'VALID', expired: true, groupIds: [] });
+    expect(byId('b-t-355')).toMatchObject({ processingState: 'INVALID', expired: false });
+  });
+
+  it('the public Tickets group has a link with a limit of 500; an internal all-builds group exists', () => {
+    const seed = seedFixture();
+    const groups = seed.apple[FIXTURE_IDS.apple.tickets]?.groups ?? [];
+    expect(groups.find((g) => g.id === FIXTURE_IDS.appleGroups.ticketsPublic)).toMatchObject({
+      isInternal: false,
+      publicLinkEnabled: true,
+      publicLink: 'https://testflight.apple.com/join/MOCKTIX1',
+      publicLinkId: 'MOCKTIX1',
+      publicLinkLimitEnabled: true,
+      publicLinkLimit: 500,
+    });
+    expect(groups.some((g) => g.isInternal && g.hasAccessToAllBuilds)).toBe(true);
+    for (const app of Object.values(seed.apple)) {
+      for (const g of app.groups) {
+        expect(g).toHaveProperty('publicLinkId');
+        expect(typeof g.publicLinkLimitEnabled).toBe('boolean');
+      }
+    }
+  });
+
+  it('every attached build has the marketing version of its App Store version (version trains)', () => {
+    for (const app of Object.values(seedFixture().apple)) {
+      for (const v of app.versions) {
+        const b = v.build ? app.builds.find((x) => x.id === v.build?.id) : undefined;
+        if (b) expect(b.marketingVersion, `${v.id} ← ${b.id}`).toBe(v.versionString);
+      }
+    }
+  });
+
+  it('the Apple team: owner, admin, finance, the former per-app ASC users and one invitation', () => {
+    const team = seedFixture().appleTeam;
+    const a = FIXTURE_IDS.apple;
+    expect(team.canManageUsers).toBe(true);
+    const user = (name: string) => team.users.find((u) => u.username === name);
+    expect(user('owner@acme.example')).toMatchObject({ roles: ['ACCOUNT_HOLDER', 'ADMIN'], allAppsVisible: true });
+    expect(user('alice@acme.example')).toMatchObject({ roles: ['ADMIN'], allAppsVisible: true });
+    expect(user('finance@acme.example')).toMatchObject({ roles: ['FINANCE'] });
+    const apps = (name: string) => user(name)?.visibleApps.map((x) => x.id).sort();
+    expect(apps('bob@acme.example')).toEqual([a.tickets]);
+    expect(apps('carol@acme.example')).toEqual([a.tickets, a.kiosk].sort());
+    expect(apps('dave@acme.example')).toEqual([a.tickets, a.wallet].sort());
+    expect(apps('qa@acme.example')).toEqual([a.scanner]);
+    for (const name of ['bob@acme.example', 'carol@acme.example', 'dave@acme.example', 'qa@acme.example']) {
+      expect(user(name)?.allAppsVisible).toBe(false);
+      expect(user(name)?.roles.every((r) => r === 'DEVELOPER' || r === 'APP_MANAGER')).toBe(true);
+      expect(user(name)?.visibleApps.every((x) => x.name !== null)).toBe(true);
+    }
+    expect(new Set(team.users.map((u) => u.id)).size).toBe(team.users.length);
+    expect(team.users.some((u) => u.visibleApps.length > 50 || u.visibleAppsTruncated)).toBe(false);
+    expect(team.invitations).toEqual([
+      expect.objectContaining({ email: 'erin@acme.example', roles: ['DEVELOPER'], visibleApps: [{ id: a.tickets, name: 'Acme Tickets' }] }),
+    ]);
+  });
+
+  it('the Play developer account: owner (partial), the mock service account, a granted, an invited and an expired user', () => {
+    const dev = seedFixture().playDeveloper;
+    expect(dev).toMatchObject({ developerId: FIXTURE_IDS.googleDeveloperId, canManageUsers: true });
+    expect(dev.developerId).toBe('4700000000000000001');
+    const owner = dev.users.find((u) => u.email === 'owner@acme.example');
+    expect(owner?.partial).toBe(true);
+    // the self-lockout guard compares against the account's keyIdentity = the mock client_email
+    const sa = dev.users.find((u) => u.email === MOCK_GOOGLE_CLIENT_EMAIL);
+    expect(sa).toMatchObject({ partial: false, accessState: 'ACCESS_GRANTED' });
+    expect(sa?.developerAccountPermissions).toContain('CAN_MANAGE_PERMISSIONS_GLOBAL');
+    expect(dev.users.some((u) => u.grants.some((g) => g.packageName === FIXTURE_IDS.google.tickets))).toBe(true);
+    expect(dev.users.map((u) => u.accessState)).toEqual(expect.arrayContaining(['INVITED', 'INVITATION_EXPIRED']));
+  });
+
+  it('Play: Tickets has APK 300 and an empty closed track; every package has an apks list', () => {
+    const seed = seedFixture();
+    const tickets = seed.google[FIXTURE_IDS.google.tickets];
+    expect(tickets?.apks).toEqual(['300']);
+    expect(tickets?.tracks.find((t) => t.track === 'partners')).toEqual({ track: 'partners', kind: 'closed', releases: [] });
+    for (const pkg of Object.values(seed.google)) expect(Array.isArray(pkg.apks)).toBe(true);
   });
 });
 

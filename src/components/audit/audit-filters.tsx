@@ -3,7 +3,6 @@ import { buttonClass } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
 import { Select } from '@/components/ui/select';
 import {
-  AUDIT_ACTION_PREFIXES,
   AUDIT_OUTCOME_FILTERS,
   type AuditFilter,
   type AuditFilterOptions,
@@ -36,7 +35,7 @@ export function AuditFilters({ filter, options }: { filter: AuditFilter; options
       <Field htmlFor="audit-prefix" label="Action">
         <Select id="audit-prefix" name="prefix" defaultValue={filter.prefix ?? ''}>
           <option value="">All actions</option>
-          {AUDIT_ACTION_PREFIXES.map((p) => (
+          {options.prefixes.map((p) => (
             <option key={p} value={p}>
               {p}*
             </option>

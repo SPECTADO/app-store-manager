@@ -6,7 +6,7 @@ import { attentionCount } from './dashboard';
 import type { StoreSnapshot } from './types';
 
 /**
- * reclassify (sync.md §4, db-schema.md §5), pure: re-derives `entries`, `stage` and `attention` of a stored
+ * reclassify (sync.md §4, db-schema.md §5), pure: re-derives `entries`, `stage`, `channels` and `attention` of a stored
  * snapshot from its normalized state, with no store calls. Boot runs it (via FS's reclassifyAll) for every row with
  * an older schema version. A row the current code cannot read is reported, never thrown: the caller keeps its data
  * and marks the row `error` until the next sync rewrites it.
@@ -77,7 +77,14 @@ export function reclassify(data: unknown): ReclassifyResult {
       const rl = a.rateLimit;
       const rateLimit: AppleAppState['rateLimit'] =
         isObj(rl) && typeof rl.limit === 'number' && typeof rl.remaining === 'number' ? { limit: rl.limit, remaining: rl.remaining } : null;
-      snapshot = classifyApple({ appId: appRef, versions: a.versions, builds: a.builds, groups: a.groups, rateLimit }, ctx);
+      // schema-1 groups lack the public-link fields (§3.6): default them so the rewritten row is fully typed
+      const groups = a.groups.map((g) => ({
+        ...g,
+        publicLinkId: g.publicLinkId ?? null,
+        publicLinkLimitEnabled: g.publicLinkLimitEnabled ?? false,
+        publicLinkLimit: g.publicLinkLimit ?? null,
+      }));
+      snapshot = classifyApple({ appId: appRef, versions: a.versions, builds: a.builds, groups, rateLimit }, ctx);
     } else if (store === 'google') {
       const g = data.google;
       if (!isObj(g) || !isArrOf(g.tracks, isTrack) || !isSummaries(g.summaries)) return fail('google state unreadable');

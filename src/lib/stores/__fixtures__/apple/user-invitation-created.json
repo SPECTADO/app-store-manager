@@ -1,0 +1,20 @@
+{
+  "data": {
+    "type": "userInvitations",
+    "id": "inv-3",
+    "attributes": {
+      "email": "fresh@acme.example",
+      "firstName": "Finn",
+      "lastName": "Fresh",
+      "roles": [
+        "DEVELOPER"
+      ],
+      "allAppsVisible": false,
+      "provisioningAllowed": false,
+      "expirationDate": "2026-12-21T10:00:00Z"
+    }
+  },
+  "links": {
+    "self": "https://api.appstoreconnect.apple.com/v1/userInvitations/inv-3"
+  }
+}

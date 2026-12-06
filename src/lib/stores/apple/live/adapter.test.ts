@@ -44,9 +44,9 @@ const APP = '1000000001';
 const Q_VERSIONS =
   'filter[platform]=IOS&limit=20&include=build,appStoreVersionPhasedRelease&fields[appStoreVersions]=versionString,platform,appVersionState,appStoreState,releaseType,earliestReleaseDate,createdDate,build,appStoreVersionPhasedRelease&fields[builds]=version,uploadedDate,processingState,expired&fields[appStoreVersionPhasedReleases]=phasedReleaseState,currentDayNumber,startDate,totalPauseDuration';
 const Q_SYNC_BUILDS = (id: string) =>
-  `filter[app]=${id}&filter[expired]=false&filter[processingState]=VALID&filter[preReleaseVersion.platform]=IOS&sort=-uploadedDate&limit=50&include=preReleaseVersion,buildBetaDetail,betaGroups,betaAppReviewSubmission&limit[betaGroups]=50&fields[builds]=version,uploadedDate,expirationDate,expired,processingState,buildAudienceType,usesNonExemptEncryption,preReleaseVersion,buildBetaDetail,betaGroups,betaAppReviewSubmission&fields[preReleaseVersions]=version,platform&fields[buildBetaDetails]=internalBuildState,externalBuildState,autoNotifyEnabled&fields[betaGroups]=name,isInternalGroup,publicLinkEnabled,publicLink,hasAccessToAllBuilds&fields[betaAppReviewSubmissions]=betaReviewState,submittedDate`;
+  `filter[app]=${id}&filter[expired]=false&filter[processingState]=PROCESSING,VALID&filter[preReleaseVersion.platform]=IOS&sort=-uploadedDate&limit=50&include=preReleaseVersion,buildBetaDetail,betaGroups,betaAppReviewSubmission&limit[betaGroups]=50&fields[builds]=version,uploadedDate,expirationDate,expired,processingState,buildAudienceType,usesNonExemptEncryption,preReleaseVersion,buildBetaDetail,betaGroups,betaAppReviewSubmission&fields[preReleaseVersions]=version,platform&fields[buildBetaDetails]=internalBuildState,externalBuildState,autoNotifyEnabled&fields[betaGroups]=name,isInternalGroup,publicLinkEnabled,publicLink,hasAccessToAllBuilds,publicLinkId,publicLinkLimitEnabled,publicLinkLimit&fields[betaAppReviewSubmissions]=betaReviewState,submittedDate`;
 const Q_RELEASE_BUILDS = (id: string) =>
-  `filter[app]=${id}&filter[processingState]=VALID&filter[expired]=false&filter[buildAudienceType]=APP_STORE_ELIGIBLE&filter[preReleaseVersion.platform]=IOS&sort=-uploadedDate&limit=50&include=preReleaseVersion`;
+  `filter[app]=${id}&filter[preReleaseVersion.platform]=IOS&sort=-uploadedDate&limit=50&include=preReleaseVersion&fields[builds]=version,uploadedDate,expirationDate,expired,processingState,buildAudienceType,usesNonExemptEncryption,preReleaseVersion&fields[preReleaseVersions]=version,platform`;
 const Q_OPEN_SUBMISSIONS =
   'filter[platform]=IOS&filter[state]=READY_FOR_REVIEW,UNRESOLVED_ISSUES,WAITING_FOR_REVIEW,IN_REVIEW,CANCELING,COMPLETING&include=items,appStoreVersionForReview';
 
@@ -181,6 +181,7 @@ describe('LIVE AppleStore: reads', () => {
     });
     expect(state.versions[2]?.build).toBeNull();
     expect(state.builds).toEqual([
+      expect.objectContaining({ id: 'b-421', processingState: 'PROCESSING', audience: null, groupIds: [] }),
       {
         id: 'b-420',
         number: '420',
@@ -204,9 +205,11 @@ describe('LIVE AppleStore: reads', () => {
         groupIds: ['bg-public'],
       }),
     ]);
+    // beta-groups.json: only the public group carries link meta, the others fall back to the defaults
+    const linkMeta = { publicLinkId: null, publicLinkLimitEnabled: false, publicLinkLimit: null };
     expect(state.groups).toEqual([
-      { id: 'bg-team', name: 'Team', isInternal: true, hasAccessToAllBuilds: true, publicLinkEnabled: false, publicLink: null },
-      { id: 'bg-qa', name: 'QA', isInternal: true, hasAccessToAllBuilds: false, publicLinkEnabled: false, publicLink: null },
+      { id: 'bg-team', name: 'Team', isInternal: true, hasAccessToAllBuilds: true, publicLinkEnabled: false, publicLink: null, ...linkMeta },
+      { id: 'bg-qa', name: 'QA', isInternal: true, hasAccessToAllBuilds: false, publicLinkEnabled: false, publicLink: null, ...linkMeta },
       {
         id: 'bg-public',
         name: 'Public Beta',
@@ -214,6 +217,9 @@ describe('LIVE AppleStore: reads', () => {
         hasAccessToAllBuilds: false,
         publicLinkEnabled: true,
         publicLink: 'https://testflight.apple.com/join/AbCdEf12',
+        publicLinkId: 'AbCdEf12',
+        publicLinkLimitEnabled: true,
+        publicLinkLimit: 500,
       },
     ]);
   });
@@ -341,7 +347,12 @@ describe('LIVE AppleStore: reads', () => {
       { id: 'loc-cs', locale: 'cs', whatsNew: null },
       { id: 'loc-de', locale: 'de-DE', whatsNew: 'Alt' },
     ]);
-    expect(rc.builds).toEqual([expect.objectContaining({ id: 'b-420', number: '420', marketingVersion: '3.3.1', audience: 'APP_STORE_ELIGIBLE' })]);
+    // every state comes through; eligibility is decided in the domain
+    expect(rc.builds).toEqual([
+      expect.objectContaining({ id: 'b-420', number: '420', marketingVersion: '3.3.1', audience: 'APP_STORE_ELIGIBLE' }),
+      expect.objectContaining({ id: 'b-421', processingState: 'PROCESSING', expired: false }),
+      expect.objectContaining({ id: 'b-380', expired: true, audience: 'INTERNAL_ONLY', marketingVersion: '3.3.0' }),
+    ]);
     expect(rc.hasLiveHistory).toBe(true);
   });
 

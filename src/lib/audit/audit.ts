@@ -124,7 +124,14 @@ export async function withAudit<T>(
     finalize({ outcome: 'ok' });
     return result;
   } catch (e) {
-    const { final, progress } = describeError(e);
+    // A malformed error (e.g. a StoreError with a kind outside the union) must not leave the row pending.
+    let described: ReturnType<typeof describeError>;
+    try {
+      described = describeError(e);
+    } catch {
+      described = { final: { outcome: 'error', errorKind: 'internal', errorMessage: 'Unexpected error' } };
+    }
+    const { final, progress } = described;
     finalize({
       outcome: 'error',
       errorKind: final.errorKind,

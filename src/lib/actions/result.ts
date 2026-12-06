@@ -15,13 +15,22 @@ export interface ActionError {
   fieldErrors?: Record<string, string[]>;
 }
 
-export type ActionResult = { ok: true; message: string } | { ok: false; error: ActionError };
+/** One item of a batch action (design v2-rework §4.7): shown as a per-item result table. */
+export interface ActionResultItem {
+  label: string;
+  /** 'ok' | 'refused' | 'error' | 'skipped' (BatchItemResult status) */
+  status: string;
+  message?: string;
+}
+
+export type ActionResult = { ok: true; message: string; items?: ActionResultItem[] } | { ok: false; error: ActionError };
 
 /** Initial `useActionState` value. */
 export const idleResult: ActionResult = { ok: true, message: '' };
 
-export function okResult(message: string): ActionResult {
-  return { ok: true, message };
+/** An ok result; `items` (batch actions) is set only when given. */
+export function okResult(message: string, items?: ActionResultItem[]): ActionResult {
+  return items ? { ok: true, message, items } : { ok: true, message };
 }
 
 export function errorResult(kind: ActionErrorKind, message: string, extra: Omit<ActionError, 'kind' | 'message'> = {}): ActionResult {

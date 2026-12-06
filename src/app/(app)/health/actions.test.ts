@@ -6,7 +6,7 @@ import type { AppDb } from '@/lib/db';
 import { resetRuntime } from '@/lib/runtime';
 import { FIXTURE_IDS } from '@/lib/stores/mock/fixture';
 import { mockCredentials } from '@/lib/stores/mock/credentials';
-import { createMockWorld } from '@/lib/stores/mock/world';
+import { createMockWorld, mockWorld } from '@/lib/stores/mock/world';
 import { insertAdmin, insertMember } from '@/test/actors';
 import { createTestDb } from '@/test/db';
 
@@ -16,7 +16,7 @@ vi.mock('next/headers', () => ({
 }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 
-import { mockAdvanceReviewAction } from './actions';
+import { mockAdvanceReviewAction, mockSetUserManagementAction } from './actions';
 
 const idle = { ok: true as const, message: '' };
 const form = (o: Record<string, string>) => {
@@ -104,5 +104,46 @@ describe('mockAdvanceReviewAction', () => {
       process.env.STORE_MODE = 'mock';
     }
     expect(database.select().from(auditLog).all()).toHaveLength(0);
+  });
+});
+
+describe('mockSetUserManagementAction', () => {
+  it('is admin-only and changes nothing for a member', async () => {
+    const member = insertMember(database);
+    expect(await digestOf(mockSetUserManagementAction(idle, form({ store: 'apple', enabled: 'false' })))).toContain('/login');
+    jar[sessionCookieName()] = createSession(member.id).token;
+    expect(await digestOf(mockSetUserManagementAction(idle, form({ store: 'apple', enabled: 'false' })))).toContain('/?denied=admin');
+    expect(mockWorld().appleTeam.canManageUsers).toBe(true);
+  });
+
+  it('flips the mock flags per store for an admin', async () => {
+    const admin = insertAdmin(database);
+    jar[sessionCookieName()] = createSession(admin.id).token;
+    expect(await mockSetUserManagementAction(idle, form({ store: 'apple', enabled: 'false' }))).toMatchObject({ ok: true });
+    expect(mockWorld().appleTeam.canManageUsers).toBe(false);
+    expect(mockWorld().playDeveloper.canManageUsers).toBe(true);
+    await mockSetUserManagementAction(idle, form({ store: 'google', enabled: 'false' }));
+    expect(mockWorld().playDeveloper.canManageUsers).toBe(false);
+    await mockSetUserManagementAction(idle, form({ store: 'apple', enabled: 'true' }));
+    expect(mockWorld().appleTeam.canManageUsers).toBe(true);
+  });
+
+  it('validates input', async () => {
+    const admin = insertAdmin(database);
+    jar[sessionCookieName()] = createSession(admin.id).token;
+    expect(await mockSetUserManagementAction(idle, form({ store: 'nope', enabled: 'true' }))).toMatchObject({ ok: false, error: { kind: 'validation' } });
+    expect(await mockSetUserManagementAction(idle, form({ store: 'apple', enabled: 'maybe' }))).toMatchObject({ ok: false });
+  });
+
+  it('is a 404 in live mode, even for an admin', async () => {
+    const admin = insertAdmin(database);
+    jar[sessionCookieName()] = createSession(admin.id).token;
+    process.env.STORE_MODE = 'live';
+    resetRuntime({ db: database });
+    try {
+      expect(await digestOf(mockSetUserManagementAction(idle, form({ store: 'apple', enabled: 'false' })))).toContain('NEXT_HTTP_ERROR_FALLBACK;404');
+    } finally {
+      process.env.STORE_MODE = 'mock';
+    }
   });
 });

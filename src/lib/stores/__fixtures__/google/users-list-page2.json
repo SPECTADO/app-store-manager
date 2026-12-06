@@ -1,0 +1,11 @@
+{
+  "users": [
+    {
+      "name": "developers/4700000000000000001/users/olga@acme.example",
+      "email": "olga@acme.example",
+      "accessState": "INVITATION_EXPIRED",
+      "developerAccountPermissions": ["CAN_REPLY_TO_REVIEWS_GLOBAL"],
+      "expirationTime": "2026-09-01T00:00:00Z"
+    }
+  ]
+}

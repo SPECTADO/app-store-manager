@@ -23,10 +23,11 @@ beforeEach(async () => {
 
 const storeAppId = () => tickets.google?.id ?? '';
 const cell = () => getDashboard(flow.clock.now()).find((r) => r.name === 'Tickets')?.google;
+const beta = () => cell()?.channels.find((c) => c.key === 'google:track:beta');
 
 describe('flow 3: Play promote to a testing track', () => {
-  it('promotes 335 from internal to beta (open testing): public testing becomes 335', async () => {
-    expect(cell()?.publicTesting?.build).toBe('331');
+  it('promotes 335 from internal to beta (open testing): the open-testing channel row shows 335', async () => {
+    expect(beta()).toMatchObject({ name: 'Open testing', state: 'available', current: { build: '331' } });
     const ctx = await getPromoteContext(storeAppId());
     expect(ctx.targets).toEqual(expect.arrayContaining(['beta', 'alpha', 'internal']));
     expect(ctx.targets).not.toContain('production');
@@ -37,7 +38,7 @@ describe('flow 3: Play promote to a testing track', () => {
     expect(storeCalls(flow.world, 'google', 'promote')).toBe(0); // the dry-run writes nothing
 
     await promoteToTrack(member, { storeAppId: storeAppId(), versionCode: '335', track: 'beta', expectSuperseded: review.supersededKeys });
-    expect(cell()?.publicTesting).toMatchObject({ build: '335', channel: 'beta' });
+    expect(beta()).toMatchObject({ state: 'available', current: { build: '335' } });
 
     expect(auditSince(flow.database, setupRows)).toMatchObject([
       {

@@ -86,6 +86,7 @@ export const storeAccounts = sqliteTable(
       .notNull()
       .$defaultFn(() => ({})),
     gcsBucketId: text('gcs_bucket_id'), // Google only, 'pubsite_prod_rev_<digits>'; not a secret (stats.md §6)
+    developerId: text('developer_id'), // Google only; the number in the Play Console URL; not a secret (ADR-0025)
     createdById: text('created_by_id').references(() => users.id, { onDelete: 'set null' }),
     createdAt: created(),
     updatedAt: updated(),
@@ -279,6 +280,26 @@ export const backupTarget = sqliteTable('backup_target', {
     .$defaultFn(() => new Date()), // settings saved (run results do not touch it)
 });
 
+/**
+ * The Play join link an admin stored per testing track (design v2-rework §5, ADR-0025): the Play API exposes no
+ * join link, so it is entered by hand; members see and copy it. One link per track.
+ */
+export const playJoinLinks = sqliteTable(
+  'play_join_links',
+  {
+    storeAppId: text('store_app_id')
+      .notNull()
+      .references(() => storeApps.id, { onDelete: 'cascade' }),
+    track: text('track').notNull(),
+    url: text('url').notNull(),
+    updatedById: text('updated_by_id').references(() => users.id, { onDelete: 'set null' }),
+    updatedAt: ts('updated_at')
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (t) => [primaryKey({ columns: [t.storeAppId, t.track] })],
+);
+
 export type UserRow = typeof users.$inferSelect;
 export type NewUserRow = typeof users.$inferInsert;
 export type SessionRow = typeof sessions.$inferSelect;
@@ -298,3 +319,4 @@ export type AppStatsDailyRow = typeof appStatsDaily.$inferSelect;
 export type NewAppStatsDailyRow = typeof appStatsDaily.$inferInsert;
 export type AppIconRow = typeof appIcons.$inferSelect;
 export type BackupTargetRow = typeof backupTarget.$inferSelect;
+export type PlayJoinLinkRow = typeof playJoinLinks.$inferSelect;

@@ -5,6 +5,7 @@ import {
   removeAppleSubmissionItem,
   resubmitAppleReview,
   saveAppleDraft,
+  sendAppleBuildToReview,
   submitAppleReview,
 } from '@/lib/services/apple-release';
 import { getDashboard } from '@/lib/services/queries';
@@ -105,6 +106,27 @@ describe('flow 5: Apple recovery', () => {
     expect(auditSince(flow.database, since).map((r) => [r.action, r.outcome, r.errorKind])).toEqual([
       ['apple.release.item_remove', 'error', 'guard'],
       ['apple.release.item_remove', 'ok', null],
+    ]);
+  });
+
+  it('one-step send: a failed submit keeps the draft-step record; the second call reuses the draft submission', async () => {
+    const { id, since } = await link('Tickets', FIXTURE_IDS.apple.tickets);
+    const input = { buildId: 'b-t-420', releaseType: 'MANUAL' as const, phased: false };
+    injectFault(flow.world, { op: 'submitForReview.submit', kind: 'transient' });
+
+    const failure = await sendAppleBuildToReview(member, id, input).catch((e: unknown) => e);
+    expect(isStoreError(failure) && failure.kind).toBe('transient');
+    const failedRow = auditSince(flow.database, since)[0];
+    expect(failedRow).toMatchObject({ action: 'apple.release.send', outcome: 'error', errorKind: 'transient' });
+    expect(failedRow?.progress).toMatchObject({ failedStep: 'submit', submit: { itemCreated: true } });
+    const { submissionId } = failedRow?.progress as { submissionId: string };
+
+    expect((await getAppleWizard(id)).pending).toBe('ready_for_review');
+    expect(await sendAppleBuildToReview(member, id, input)).toMatchObject({ submissionId, reused: true, steps: ['Submit for review'] });
+    expect((await getAppleWizard(id)).pending).toBe('in_review');
+    expect(auditSince(flow.database, since).map((r) => [r.action, r.outcome])).toEqual([
+      ['apple.release.send', 'error'],
+      ['apple.release.send', 'ok'],
     ]);
   });
 });

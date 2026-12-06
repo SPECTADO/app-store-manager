@@ -1,0 +1,55 @@
+{
+  "data": [
+    {
+      "type": "userInvitations",
+      "id": "inv-1",
+      "attributes": {
+        "email": "new@acme.example",
+        "firstName": "Nia",
+        "lastName": "New",
+        "roles": [
+          "DEVELOPER"
+        ],
+        "allAppsVisible": false,
+        "provisioningAllowed": false,
+        "expirationDate": "2026-12-20T10:00:00Z"
+      },
+      "relationships": {
+        "visibleApps": {
+          "data": [
+            {
+              "type": "apps",
+              "id": "1000000001"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "userInvitations",
+      "id": "inv-2",
+      "attributes": {
+        "email": "old@acme.example",
+        "firstName": "Ola",
+        "lastName": "Old",
+        "roles": [
+          "MARKETING"
+        ],
+        "allAppsVisible": true,
+        "provisioningAllowed": false
+      }
+    }
+  ],
+  "included": [
+    {
+      "type": "apps",
+      "id": "1000000001",
+      "attributes": {
+        "name": "Acme Tickets"
+      }
+    }
+  ],
+  "links": {
+    "self": "https://api.appstoreconnect.apple.com/v1/userInvitations?limit=200"
+  }
+}

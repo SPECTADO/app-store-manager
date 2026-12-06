@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { classifyGoogle } from '@/lib/domain/classify-google';
 import { isIsoDate, monthOf, playMonths, ptDate } from '@/lib/domain/stats/dates';
 import type { GoogleStore } from '@/lib/stores/google/interface';
+import { isStoreError } from '@/lib/stores/errors';
 import { releaseKey } from '@/lib/stores/google/plan-track-update';
 import { expectStoreError } from './apple.contract';
 import { sniffImageType } from '@/lib/stores/icon';
@@ -29,6 +30,13 @@ export interface GoogleContractCtx {
    * LIVE only when ./.local-credentials/google.json has `gcsBucketId`. Without it the stats cases skip.
    */
   stats?: { bucket: string; now: () => number };
+  // ── v2 (design v2-rework §7.2); every case that needs one of these skips when it is absent ──────────────────
+  /** the Play developer account id for the developer-user cases */
+  developerId?: string;
+  /** an address for the create user → grants → delete user round trip (LIVE: LIVE_USERS=1) */
+  inviteEmail?: string;
+  /** developer-user write cases run only when true (MOCK always; LIVE: LIVE_USERS=1) */
+  users?: boolean;
 }
 
 const statsRowSchema = z.object({
@@ -59,6 +67,22 @@ const trackSchema = z.object({
   kind: z.enum(['production', 'open', 'internal', 'closed', 'form_factor']),
   releases: z.array(releaseSchema),
 });
+const artifactSchema = z.object({
+  versionCode: z.string().min(1),
+  type: z.enum(['bundle', 'apk']),
+  sha256: z.string().min(1).nullable(),
+});
+const buildInventorySchema = z.object({ artifacts: z.array(artifactSchema), tracks: z.array(trackSchema) });
+const grantSchema = z.object({ packageName: z.string(), appLevelPermissions: z.array(z.string()) });
+const developerUserSchema = z.object({
+  email: z.string().min(1),
+  accessState: z.string(),
+  developerAccountPermissions: z.array(z.string()),
+  grants: z.array(grantSchema),
+  partial: z.boolean(),
+  expirationTime: z.string().nullable(),
+});
+
 const summarySchema = z.object({
   releaseName: z.string().nullable(),
   track: z.string(),
@@ -127,6 +151,49 @@ export function googleContract(name: string, setup: () => Promise<GoogleContract
       if (first.kind !== 'icon') return;
       expect(sniffImageType(first.icon.bytes)).toBe(first.icon.contentType);
       expect(await ctx.store.readIcon(ctx.packageName, first.icon.key)).toEqual({ kind: 'unchanged', key: first.icon.key });
+    });
+
+    it('listBuilds: schema, every track versionCode is an artifact or flagged', async () => {
+      const inv = await ctx.store.listBuilds(ctx.packageName);
+      expect(() => buildInventorySchema.parse(inv)).not.toThrow();
+      expect(inv.artifacts.every((x) => /^\d+$/.test(x.versionCode))).toBe(true);
+      const keys = inv.artifacts.map((x) => `${x.type}:${x.versionCode}`);
+      expect(new Set(keys).size).toBe(keys.length);
+      // a track code that is no listed artifact (an expired upload) is legal: the inventory still lists the track
+      const onTracks = inv.tracks.flatMap((t) => t.releases.flatMap((r) => r.versionCodes));
+      const known = new Set(inv.artifacts.map((x) => x.versionCode));
+      expect(inv.artifacts.length + onTracks.filter((vc) => !known.has(vc)).length).toBeGreaterThan(0);
+    });
+
+    it('listDeveloperUsers: schema, or permission / not_found', async (t) => {
+      if (!ctx.developerId) return t.skip('no developerId');
+      try {
+        const users = await ctx.store.listDeveloperUsers(ctx.developerId);
+        expect(() => z.array(developerUserSchema).parse(users)).not.toThrow();
+        expect(new Set(users.map((u) => u.email.toLowerCase())).size).toBe(users.length);
+      } catch (e) {
+        expect(isStoreError(e) && ['permission', 'not_found'].includes(e.kind), String(e)).toBe(true);
+      }
+    });
+
+    it('create user → grant create / update / delete → delete user', async (t) => {
+      if (!ctx.users || !ctx.developerId || !ctx.inviteEmail) return t.skip('LIVE_USERS / developerId / inviteEmail missing');
+      const { developerId, inviteEmail: email } = ctx;
+      const created = await ctx.store.createDeveloperUser(developerId, { email, developerAccountPermissions: ['CAN_VIEW_APP_QUALITY_GLOBAL'] });
+      expect(() => developerUserSchema.parse(created)).not.toThrow();
+      try {
+        const g = await ctx.store.createGrant(developerId, email, { packageName: ctx.packageName, appLevelPermissions: ['CAN_VIEW_FINANCIAL_DATA'] });
+        expect(g.packageName).toBe(ctx.packageName);
+        const after = (await ctx.store.listDeveloperUsers(developerId)).find((u) => u.email.toLowerCase() === email.toLowerCase());
+        expect(after?.grants.some((x) => x.packageName === ctx.packageName)).toBe(true);
+        const up = await ctx.store.updateGrant(developerId, email, ctx.packageName, ['CAN_VIEW_FINANCIAL_DATA', 'CAN_MANAGE_TRACK_USERS']);
+        expect(up.appLevelPermissions).toContain('CAN_MANAGE_TRACK_USERS');
+        await ctx.store.deleteGrant(developerId, email, ctx.packageName);
+      } finally {
+        await ctx.store.deleteDeveloperUser(developerId, email);
+      }
+      const final = await ctx.store.listDeveloperUsers(developerId);
+      expect(final.some((u) => u.email.toLowerCase() === email.toLowerCase())).toBe(false);
     });
 
     it('getTrackTesters returns googleGroups[]', async (t) => {

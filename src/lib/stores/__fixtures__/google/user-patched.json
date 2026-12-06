@@ -1,0 +1,6 @@
+{
+  "name": "developers/4700000000000000001/users/tess@acme.example",
+  "email": "tess@acme.example",
+  "accessState": "ACCESS_GRANTED",
+  "developerAccountPermissions": ["CAN_VIEW_APP_QUALITY_GLOBAL", "CAN_REPLY_TO_REVIEWS_GLOBAL"]
+}

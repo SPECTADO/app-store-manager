@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": 403,
+    "message": "The caller does not have permission to manage users of this developer account.",
+    "errors": [{ "message": "The caller does not have permission to manage users of this developer account.", "domain": "global", "reason": "forbidden" }],
+    "status": "PERMISSION_DENIED"
+  }
+}

@@ -15,8 +15,10 @@ import { createTestDb } from '@/test/db';
 import { type FakeClock, createFakeClock } from '@/test/fake-clock';
 import {
   findPlayReleaseApp,
+  getPlayProduction,
   getPlayWizard,
   percentToFraction,
+  sendPlayBuildToProduction,
   submitPlayRelease,
   updatePlayRollout,
 } from './google-release';
@@ -245,12 +247,12 @@ describe('supersede of a draft and of a rejected production release (C2 with the
 });
 
 describe('refusals (fresh data, before any commit)', () => {
-  it('wrong C2 token: refused before the store is read', async () => {
+  it('wrong C2 token with a superseded release: refused on the fresh plan, before any commit', async () => {
     const app = addApp('google', PKG.tickets, 'Tickets');
     await expect(
       submitPlayRelease(actor, app.id, { versionCode: '336', mode: 'full', expectSuperseded: ['330'], confirm: 'com.acme' }),
     ).rejects.toBeInstanceOf(GuardError);
-    expect(calls('getReleaseContext') + calls('promote')).toBe(0);
+    expect(calls('promote')).toBe(0);
     expect(lastAudit()).toMatchObject({ action: 'google.release.submit', outcome: 'error', errorKind: 'guard' });
   });
 
@@ -313,5 +315,104 @@ describe('refusals (fresh data, before any commit)', () => {
     const app = addApp('google', PKG.tickets, 'Tickets');
     await expect(updatePlayRollout(actor, app.id, { versionCodes: ['320'], op: 'halt' })).rejects.toThrow('reload');
     expect(calls('updateRollout')).toBe(0);
+  });
+});
+
+/** tickets with no pending release: only the live 3.2.0 (320) stays on production. */
+function idleTickets(): MockGoogleApp {
+  const pkg = pkgState(PKG.tickets);
+  const prod = pkg.tracks.find((t) => t.track === 'production');
+  if (prod) prod.releases = prod.releases.filter((r) => r.versionCodes.includes('320'));
+  pkg.summaries.production = (pkg.summaries.production ?? []).filter((x) => x.versionCodes.includes('320'));
+  return pkg;
+}
+
+describe('getPlayProduction (live view)', () => {
+  it('shows the fully live release and the rolling one, each with the slot state', async () => {
+    const v = await getPlayProduction(addApp('google', PKG.tickets, 'Tickets').id);
+    expect(v.live.map((r) => [r.key, r.name, r.state, r.fraction])).toEqual([
+      ['330', '3.3.0', 'rolling_out', 0.2],
+      ['320', '3.2.0', 'available', null],
+    ]);
+    expect(v.live[0]).toMatchObject({ build: '330', lifecycle: expect.any(String) });
+    expect(v.stage).toBe('rolling_out');
+  });
+
+  it('a halted rollout is live with state halted; in-review releases are not live', async () => {
+    const wallet = await getPlayProduction(addApp('google', PKG.wallet, 'Wallet').id);
+    expect(wallet.live.map((r) => [r.key, r.state])).toEqual([
+      ['199', 'halted'],
+      ['198', 'available'],
+    ]);
+    const kiosk = await getPlayProduction(addApp('google', PKG.kiosk, 'Kiosk').id);
+    expect(kiosk.live.every((r) => r.state !== 'in_review')).toBe(true);
+  });
+
+  it('lists bundles and APKs with their type; builds that cannot be sent carry the reason', async () => {
+    const v = await getPlayProduction(addApp('google', PKG.tickets, 'Tickets').id);
+    const by = (vc: string) => v.candidates.find((c) => c.versionCode === vc);
+    expect(by('336')).toMatchObject({ type: 'bundle', ineligible: null });
+    expect(by('300')).toMatchObject({ type: 'apk', ineligible: expect.stringContaining('not newer than the live versionCode 320') });
+    expect(by('330')).toMatchObject({ ineligible: expect.stringContaining('already rolling out') });
+    expect(v.defaultVersionCode).not.toBe('300');
+  });
+
+  it('refuses an Apple app', async () => {
+    await expect(getPlayProduction(addApp('apple', FIXTURE_IDS.apple.tickets, 'A').id)).rejects.toBeInstanceOf(GuardError);
+  });
+});
+
+describe('sendPlayBuildToProduction: token rule and eligibility', () => {
+  it('no release superseded: no token needed (C1), the dry-run is empty', async () => {
+    const app = addApp('google', PKG.tickets, 'Tickets');
+    idleTickets();
+    const v = await getPlayProduction(app.id);
+    expect(v).toMatchObject({ stage: 'idle', expectSuperseded: [] });
+    expect(v.dryRun.superseded).toEqual([]);
+    const r = await sendPlayBuildToProduction(actor, app.id, { versionCode: '336', mode: 'staged', percent: 10, expectSuperseded: [], confirm: undefined });
+    expect(r.superseded).toEqual([]);
+    expect(production(PKG.tickets)).toEqual([
+      ['320', 'completed', null],
+      ['336', 'inProgress', 0.1],
+    ]);
+    expect(lastAudit()).toMatchObject({ action: 'google.release.submit', outcome: 'ok', params: { superseded: [] } });
+  });
+
+  it('a superseded release still needs the typed package name', async () => {
+    const app = addApp('google', PKG.tickets, 'Tickets');
+    await expect(
+      sendPlayBuildToProduction(actor, app.id, { versionCode: '336', mode: 'full', expectSuperseded: ['330'], confirm: undefined }),
+    ).rejects.toThrow('Type "com.acme.tickets"');
+    expect(calls('promote')).toBe(0);
+    await sendPlayBuildToProduction(actor, app.id, { versionCode: '336', mode: 'full', expectSuperseded: ['330'], confirm: PKG.tickets });
+    expect(production(PKG.tickets)).toEqual([['336', 'completed', null]]);
+  });
+
+  it('an APK can be sent; a build not newer than live or already rolling out is refused before any edit', async () => {
+    const app = addApp('google', PKG.tickets, 'Tickets');
+    idleTickets().apks.push('340');
+    await expect(sendPlayBuildToProduction(actor, app.id, { versionCode: '300', mode: 'full', expectSuperseded: [], confirm: undefined })).rejects.toThrow(
+      'not newer than the live versionCode 320',
+    );
+    expect(lastAudit()).toMatchObject({ outcome: 'error', errorKind: 'guard' });
+    expect(calls('promote')).toBe(0);
+    await sendPlayBuildToProduction(actor, app.id, { versionCode: '340', mode: 'full', expectSuperseded: [], confirm: undefined });
+    expect(production(PKG.tickets)).toEqual([['340', 'completed', null]]);
+
+    const rolling = addApp('google', PKG.wallet, 'Wallet');
+    await expect(
+      sendPlayBuildToProduction(actor, rolling.id, { versionCode: '199', mode: 'full', expectSuperseded: ['199'], confirm: PKG.wallet }),
+    ).rejects.toThrow('already rolling out');
+  });
+
+  it('ERROR_IF_IN_REVIEW stays: another change in review is surfaced once', async () => {
+    const app = addApp('google', PKG.tickets, 'Tickets');
+    idleTickets();
+    const beta = pkgState(PKG.tickets).summaries.beta?.[0];
+    if (beta) beta.lifecycle = 'IN_REVIEW';
+    await expect(
+      sendPlayBuildToProduction(actor, app.id, { versionCode: '336', mode: 'full', expectSuperseded: [], confirm: undefined }),
+    ).rejects.toMatchObject({ kind: 'state_conflict', code: CHANGES_ALREADY_IN_REVIEW });
+    expect(calls('promote')).toBe(1);
   });
 });

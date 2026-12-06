@@ -4,6 +4,26 @@ A small self-hosted web app to operate Apple App Store Connect and Google Play a
 apps: see which version is where, move builds between TestFlight groups and Play tracks, and walk releases
 through review to the public. Every store mutation is recorded in an audit log.
 
+## The six functions
+
+| # | Function | Where | Who |
+|---|---|---|---|
+| 1 | **Production**: send a build to review (Apple, one confirmed step) or to production (Play), release, phased release and staged rollout | `/products/<id>/production/apple`, `/production/google` | members and admins |
+| 2 | **Channels**: TestFlight groups and Play tracks; send a build to one, remove it, Beta App Review | `/products/<id>/channels/...` | members and admins |
+| 3 | **Testers and public links**: add testers (many emails at once), TestFlight public link on/off and limit; Play shows the Google Groups read-only and an admin-stored join link | channel detail pages | members; the stored Play link is edited by admins |
+| 4 | **Store-account users**: App Store Connect team users and invitations, Play Console developer-account users and per-app grants | `/admin/store-users`, `/admin/accounts/<id>/users` | admins only |
+| 5 | **Builds**: every Apple build with its state and where it is used, bulk **expire** (admins); Play artifacts, read-only | `/products/<id>/builds/apple`, `/builds/google` | members read, admins expire |
+| 6 | **Dashboard**: one row per channel of every product, with a fixed state vocabulary | `/` | members and admins |
+
+API limits (the stores decide these, not this tool):
+
+- **No build delete on either store.** Apple builds can only be **expired** (irreversible, and the tool never
+  sends `expired=false`); Play bundles and APKs cannot be deleted or deactivated through the API.
+- **Play testers and join links are not in the API.** The Play API exposes only the Google Groups of a track:
+  individual testers and email lists are managed in Play Console, and the join link of a track is stored by an
+  admin in this tool (it is never derived).
+- **Play has no upload date.** The Play builds page shows version code, type and tracks, without a date.
+
 - One Next.js 16 process (App Router, server actions) with SQLite on a volume, in one Docker image.
 - Store secrets are AES-256-GCM encrypted with a master key from the environment and are write-only.
 - A background sync refreshes every linked app every 10 minutes; pages read the cached snapshots.
@@ -33,13 +53,16 @@ Open <http://localhost:3000>, sign in as the bootstrap admin, then:
 2. **New product**, then link an Apple app (picked from the account's app list) and a Google package
    (`com.acme.tickets`, `com.acme.scanner`, `com.acme.wallet` or `com.acme.kiosk` in mock mode).
 3. The dashboard fills from the first sync. App icons follow at the end of that sync cycle (Apple's icon if the
-   product has an iOS app, else Play's), and are refreshed daily (ADR-0020). TestFlight, Play tracks and both release wizards are on the product
-   page. In mock mode a review takes `MOCK_REVIEW_SECONDS` per step (default 20 s); admins can also decide a
+   product has an iOS app, else Play's), and are refreshed daily (ADR-0020). Production, Channels and Builds are the
+   tabs of each product page. In mock mode a review takes `MOCK_REVIEW_SECONDS` per step (default 20 s); admins can also decide a
    review at once from **Health → Mock controls**.
 
-The mock world is seeded with five Apple apps and four Play packages that cover every dashboard bucket and
+The mock world is seeded with five Apple apps and four Play packages that cover every channel state and
 release stage (an app in review, a rejected submission, a halted rollout, managed publishing, a first version).
 It lives in memory: a restart resets the stores, while products, accounts and the audit log stay in SQLite.
+Store users in mock mode: the Apple team works at once; for Google enter the mock Developer ID
+`4700000000000000001` on the account page (any other number answers "not found"). **Health → Mock controls** can
+forbid user management per store to show the setup hint.
 
 ## Configuration
 
@@ -169,16 +192,32 @@ mismatch is detected instead of producing garbage.
 
 ## Store roles (least privilege)
 
+Store-user management (function 4) is the only feature that needs more than the roles below, and the extra
+privilege is opt-in: an account with a weaker key keeps working for functions 1, 2, 3, 5 and 6.
+
 - **Apple:** create a team API key (Users and Access → Integrations) with the **App Manager** role. It covers
-  TestFlight, submission and release. Usage stats need more: an **Admin** key once per app to create the
+  TestFlight, submission, release and build expiry (Apple allows expiry to the Account Holder, Admin and App
+  Manager roles). Usage stats need more: an **Admin** key once per app to create the
   analytics report request, and the Admin, Sales and Reports, or Finance role to read the reports every day
   (App Manager alone cannot; see [Usage stats](#usage-stats)). Whether release requests and phased-release changes work under App Manager
   is checked by the live contract run. Adding a tester to an internal group needs the email to be an App Store
   Connect user; the app checks this first when the key may read users and skips the check otherwise. Never use an
   Account Holder key.
+- **Apple, store-account users:** managing team users and invitations needs a **team** key with the **Admin**
+  role. Use a team key, not an individual key: an individual key stops working when its user is removed or loses
+  the role, and the tool cannot tell which user owns an individual key, so it cannot guard against that. Without
+  it the users page shows the setup hint "Store-account users need a team key with the Admin role" instead of
+  an error. Replace the key on the account page, then reload.
 - **Google Play:** a service account invited in Play Console with, per app: "View app information",
   "Release apps to testing tracks", "Manage testing tracks and edit tester lists", and "Release to production,
   exclude devices, and use Play App Signing" only for accounts that should ship production.
+- **Google Play, store-account users:** the service account needs the account permission **Admin (all
+  permissions)** (`CAN_MANAGE_PERMISSIONS_GLOBAL`; changes can take up to 48 hours), and an admin enters the
+  **Developer ID** on the account page (the number after `/developers/` in any Play Console URL; it is not a
+  secret). The tool refuses to remove the service account, to take its admin permission away or to change its
+  own per-app grants, because that would lock it out.
+- **Who sees what:** store-user audit rows (`apple.user.*`, `google.user.*`, `google.grant.*`) are visible to
+  admins only. Emails appear only in the audit target, never in parameters.
 
 ## Live credentials for validation (never committed)
 

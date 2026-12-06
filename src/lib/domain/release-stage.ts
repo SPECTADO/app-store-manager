@@ -1,4 +1,4 @@
-import type { AppleBetaGroup, AppleBuild, AppleSubmission, AppleVersion } from '@/lib/stores/apple/types';
+import type { AppleBetaGroup, AppleBuild, ApplePublicLinkPatch, AppleSubmission, AppleVersion } from '@/lib/stores/apple/types';
 import type { PlayReleaseSummary, PlayTrackRelease } from '@/lib/stores/google/types';
 import type {
   AppleReleaseAction,
@@ -8,6 +8,7 @@ import type {
   PlayReleaseStage,
   TestFlightBuildAction,
 } from './types';
+import { effectiveExternalState } from './channels';
 
 /**
  * Release stages and action guards (domain-model.md §5), plus the state primitives the classifiers share
@@ -138,12 +139,13 @@ export function allowedAppleActions(d: AppleStageDetail): AppleReleaseAction[] {
   const hasBuild = d.version?.build != null;
   switch (d.pending) {
     case 'none':
-      out.push('saveDraft');
+      out.push('saveDraft', 'sendToReview');
       break;
     case 'draft':
     case 'ready_for_review':
       out.push('saveDraft');
       if (hasBuild) out.push('submitForReview');
+      out.push('sendToReview');
       break;
     case 'in_review':
       out.push('cancelReview');
@@ -170,6 +172,70 @@ export function allowedAppleActions(d: AppleStageDetail): AppleReleaseAction[] {
 
 export function isAppleActionAllowed(d: AppleStageDetail, action: AppleReleaseAction): boolean {
   return allowedAppleActions(d).includes(action);
+}
+
+/** Why the one-step send (`sendToReview`) is not offered at this stage (design v2-rework §3.5); null = allowed. */
+export function sendToReviewRefusal(stage: AppleStageDetail): string | null {
+  switch (stage.pending) {
+    case 'none':
+    case 'draft':
+    case 'ready_for_review':
+      return null;
+    case 'settling':
+      return 'The previous submission is still settling';
+    case 'in_review':
+      return 'A version is in review: cancel it first';
+    case 'unresolved':
+      return 'Resolve the rejected items first';
+    case 'awaiting_release':
+      return `Version ${stage.version?.versionString ?? ''} is approved: release it first`;
+    case 'releasing':
+      return 'A version is going live';
+    case null:
+      return 'Unknown state: use App Store Connect';
+  }
+}
+
+export type AppleSendIneligible =
+  | 'expired'
+  | 'processing'
+  | 'invalid'
+  | 'internal_only'
+  | 'no_marketing_version'
+  | 'used_by_version'
+  | 'version_already_used';
+
+/** States in which a version still takes a build (and whose version string is not "used"). */
+const REUSABLE_VERSION_STATES: readonly string[] = [
+  'PREPARE_FOR_SUBMISSION',
+  'DEVELOPER_REJECTED',
+  'READY_FOR_REVIEW',
+  ...REJECTED_VERSION_STATES,
+];
+
+/**
+ * Whether a build can go through the one-step send; first match wins. The version string of the send is always
+ * `build.marketingVersion`. A version number lower than the live one is not detected (Apple's error is shown).
+ */
+export function appleSendEligibility(
+  build: AppleBuild,
+  versions: readonly AppleVersion[],
+): { reason: AppleSendIneligible; text: string } | null {
+  if (build.expired) return { reason: 'expired', text: 'Expired' };
+  if (build.processingState === 'PROCESSING') return { reason: 'processing', text: 'Still processing' };
+  if (build.processingState !== 'VALID') return { reason: 'invalid', text: 'Invalid binary' };
+  if (build.audience === 'INTERNAL_ONLY') return { reason: 'internal_only', text: 'Internal-only build' };
+  if (!build.marketingVersion) return { reason: 'no_marketing_version', text: 'The build reports no version' };
+  const holder = versions.find((v) => v.build?.id === build.id && !REUSABLE_VERSION_STATES.includes(versionState(v)));
+  if (holder) return { reason: 'used_by_version', text: `Used by version ${holder.versionString}` };
+  const used = versions.find((v) => v.versionString === build.marketingVersion && !REUSABLE_VERSION_STATES.includes(versionState(v)));
+  if (used) {
+    return {
+      reason: 'version_already_used',
+      text: `Version ${used.versionString} was already used: upload a build with a new version number`,
+    };
+  }
+  return null;
 }
 
 /** removeSubmissionItem targets exactly one REJECTED item of the submission. */
@@ -345,8 +411,8 @@ export interface BuildActionContext {
 const MISSING_EXPORT_COMPLIANCE = 'MISSING_EXPORT_COMPLIANCE';
 
 /**
- * Allowed TestFlight actions for a build, optionally relative to one group. addTester / removeTester are
- * group-level and allowed on any group (the internal-group `findAscUser` precheck runs in the service).
+ * Allowed TestFlight actions for a build, optionally relative to one group. Tester add / remove are group-level,
+ * not build actions (the internal-group `findAscUser` precheck runs in the service).
  */
 export function allowedBuildActions(
   build: AppleBuild,
@@ -367,6 +433,59 @@ export function allowedBuildActions(
   if (build.internalState === MISSING_EXPORT_COMPLIANCE || build.externalState === MISSING_EXPORT_COMPLIANCE) {
     out.push('declareEncryption');
   }
-  if (group) out.push('addTester', 'removeTester');
   return out;
+}
+
+// ── Channel guards (design v2-rework §3.5) ─────────────────────────────────────────────────────────────────
+
+const IN_BETA_REVIEW: readonly string[] = ['WAITING_FOR_BETA_REVIEW', 'IN_BETA_REVIEW'];
+
+/**
+ * An external group needs a Beta App Review for this build: the build is READY_FOR_BETA_SUBMISSION and no review is
+ * running (the same allow-list as `submitBetaReview` in `allowedBuildActions`). A rejected build is never resubmitted.
+ */
+export function needsBetaReview(build: AppleBuild, group: AppleBetaGroup): boolean {
+  if (group.isInternal || build.externalState !== 'READY_FOR_BETA_SUBMISSION') return false;
+  return !(build.betaReview && ['WAITING_FOR_REVIEW', 'IN_REVIEW'].includes(build.betaReview.state));
+}
+
+/** Why a build cannot be sent to a group (adding it, plus the review it needs); null = allowed. */
+export function groupSendRefusal(build: AppleBuild, group: AppleBetaGroup, siblings: readonly AppleBuild[] = []): string | null {
+  if (group.hasAccessToAllBuilds) return 'This group receives all builds automatically';
+  if (build.groupIds.includes(group.id)) return 'The build is already in this group';
+  if (build.audience === 'INTERNAL_ONLY' && !group.isInternal) {
+    return 'This build is for internal testing only and cannot be added to an external group';
+  }
+  if (build.processingState !== 'VALID' || build.expired) {
+    return 'The build is expired or not processed yet, so it cannot be added to a group';
+  }
+  if (group.isInternal) return null;
+  const external = effectiveExternalState(build);
+  if (external === 'BETA_REJECTED') return 'Rejected in Beta App Review';
+  if (external === MISSING_EXPORT_COMPLIANCE || build.internalState === MISSING_EXPORT_COMPLIANCE) {
+    return 'Declare export compliance first';
+  }
+  if (external === 'PROCESSING_EXCEPTION') return 'Processing exception';
+  if (needsBetaReview(build, group)) {
+    const other = siblings.find(
+      (s) =>
+        s.id !== build.id &&
+        s.marketingVersion !== null &&
+        s.marketingVersion === build.marketingVersion &&
+        IN_BETA_REVIEW.includes(effectiveExternalState(s) ?? ''),
+    );
+    if (other) return `Build ${other.number} of version ${other.marketingVersion} is already in Beta App Review`;
+  }
+  return null;
+}
+
+/** Why a public-link patch is refused; null = allowed. */
+export function publicLinkRefusal(group: AppleBetaGroup, patch: ApplePublicLinkPatch): string | null {
+  if (group.isInternal) return 'Internal groups have no public link';
+  const invalid = (n: number | null | undefined) => n == null || !Number.isInteger(n) || n < 1 || n > 10000;
+  const limit = patch.limit !== undefined ? patch.limit : group.publicLinkLimit;
+  const limitOn = patch.limitEnabled ?? group.publicLinkLimitEnabled;
+  if (patch.limit != null && invalid(patch.limit)) return 'The limit must be 1 to 10,000';
+  if (limitOn && invalid(limit)) return 'The limit must be 1 to 10,000';
+  return null;
 }

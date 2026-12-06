@@ -1,7 +1,10 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { AUDIT_PARAM_KEYS } from "@/lib/audit/params";
+import { STORE_USER_SETUP } from "@/lib/domain/store-users";
 import { REASON_TEXT } from "@/lib/domain/stats/labels";
+import { ADMIN_ONLY_AUDIT_PREFIXES } from "@/lib/services/audit-queries";
 
 // testing.md §2 grep guards. Simple regex lint over the source tree.
 const ROOT = path.resolve(__dirname, "..");
@@ -104,6 +107,101 @@ describe("grep guards", () => {
     expect(text.match(/ensureStatsSetup\(/g)).toHaveLength(1);
     expect(text).toMatch(/withAudit\([\s\S]{0,600}action: 'apple\.stats\.setup'[\s\S]{0,600}ensureStatsSetup\(/);
   });
+
+  // ── v2 rework (docs/design/v2-rework.md §7.4) ──────────────────────────────────────────────────────────────
+
+  it("expires builds only through the batch path: expireBuild( outside src/lib/stores/ only in services/builds.ts, which runs runStoreBatch", () => {
+    const callers = all
+      .filter((f) => !posix(f).startsWith("src/lib/stores/") && !isTest(f))
+      .filter((f) => code(f).includes("expireBuild("))
+      .map(posix);
+    expect(callers).toEqual(["src/lib/services/builds.ts"]);
+    expect(code(path.join(SRC, "lib/services/builds.ts"))).toContain("runStoreBatch(");
+  });
+
+  it("never un-expires and never deletes a build", () => {
+    // the call form the live adapter really uses (`client.send(op, 'DELETE', `/v1/...`)`) and the plain form
+    const callForm = /['"`]DELETE['"`]\s*,\s*['"`]\/v1\/builds\b/;
+    const plainForm = /DELETE\s+\/v1\/builds\b/;
+    // the guard must not pass vacuously: prove both regexes against sample lines first
+    expect("client.send(op, 'DELETE', `/v1/builds/${id}`)").toMatch(callForm);
+    expect("DELETE /v1/builds/{id}").toMatch(plainForm);
+    expect("client.send('removeBuildFromGroup', 'DELETE', `/v1/betaGroups/${seg(groupId)}/relationships/builds`)").not.toMatch(callForm);
+
+    const live = all.filter((f) => posix(f).startsWith("src/lib/stores/apple/live/") && !isTest(f));
+    expect(live.length).toBeGreaterThan(0);
+    expect(live.filter((f) => /expired:\s*false/.test(code(f))).map(posix)).toEqual([]);
+
+    const deleting = all.filter((f) => !isTest(f)).filter((f) => callForm.test(code(f)) || plainForm.test(code(f)));
+    expect(deleting.map(posix)).toEqual([]);
+  });
+
+  it("changes store users only through the account path (services/store-users.ts, runAccountAction)", () => {
+    const mutations = [
+      "inviteTeamUser(",
+      "updateTeamUser(",
+      "removeTeamUser(",
+      "cancelTeamInvitation(",
+      "createDeveloperUser(",
+      "updateDeveloperUser(",
+      "deleteDeveloperUser(",
+      "createGrant(",
+      "updateGrant(",
+      "deleteGrant(",
+    ];
+    const outside = all.filter((f) => !posix(f).startsWith("src/lib/stores/") && !isTest(f));
+    for (const call of mutations) {
+      const callers = outside.filter((f) => code(f).includes(call)).map(posix);
+      expect(callers, call).toEqual(["src/lib/services/store-users.ts"]);
+    }
+    // runAccountAction: used only by store-users.ts (its definition in common.ts and the tests are excluded)
+    const runners = all
+      .filter((f) => !isTest(f) && posix(f) !== "src/lib/services/common.ts")
+      .filter((f) => code(f).includes("runAccountAction("))
+      .map(posix);
+    expect(runners).toEqual(["src/lib/services/store-users.ts"]);
+  });
+
+  it("keeps Play testers read-only: no tester write in the Google adapters and no such member on GoogleStore", () => {
+    const write = /(set|update|patch|add|remove)\w*Testers?\s*\(/;
+    expect("async addTesters(pkg, track, emails) {").toMatch(write); // the regex does catch the forbidden shape
+    const scoped = all.filter(
+      (f) => !isTest(f) && (posix(f).startsWith("src/lib/stores/google/") || /^src\/lib\/stores\/mock\/google[^/]*\.ts$/.test(posix(f))),
+    );
+    expect(scoped.map(posix)).toEqual(expect.arrayContaining(["src/lib/stores/google/interface.ts", "src/lib/stores/mock/google.ts"]));
+    expect(scoped.filter((f) => write.test(code(f))).map(posix)).toEqual([]);
+  });
+
+  it("hides store-user audit rows from members: every store-user action sits under an admin-only prefix", () => {
+    expect([...ADMIN_ONLY_AUDIT_PREFIXES]).toEqual(expect.arrayContaining(["apple.user.", "google.user.", "google.grant."]));
+    const storeUserActions = [
+      "apple.user.invite",
+      "apple.user.update",
+      "apple.user.remove",
+      "apple.user.invitation_cancel",
+      "google.user.invite",
+      "google.user.update",
+      "google.user.remove",
+      "google.grant.set",
+    ];
+    for (const action of storeUserActions) {
+      expect(Object.keys(AUDIT_PARAM_KEYS), action).toContain(action);
+      expect(
+        ADMIN_ONLY_AUDIT_PREFIXES.some((p) => action.startsWith(p)),
+        action,
+      ).toBe(true);
+    }
+    // and the other direction: every action the account path audits is covered (it is the source of those rows)
+    const used = [...code(path.join(SRC, "lib/services/store-users.ts")).matchAll(/action:\s*'([a-z._]+)'/g)].map((m) => m[1] ?? "");
+    expect(used.length).toBeGreaterThanOrEqual(storeUserActions.length);
+    expect(used.filter((a) => !ADMIN_ONLY_AUDIT_PREFIXES.some((p) => a.startsWith(p)))).toEqual([]);
+  });
+
+  it("keeps personal data out of audit params (no email / username / name key in AUDIT_PARAM_KEYS)", () => {
+    const keys = Object.values(AUDIT_PARAM_KEYS).flat();
+    expect(keys.length).toBeGreaterThan(50);
+    expect(keys.filter((k) => /email|username|firstName|lastName/i.test(k))).toEqual([]);
+  });
 });
 
 describe("doc guards", () => {
@@ -117,6 +215,16 @@ describe("doc guards", () => {
     for (const doc of docs) {
       const text = readFileSync(path.join(ROOT, doc), "utf8").replace(/\s+/g, " ").replace(/\*\*/g, "");
       expect(text, doc).toContain(`${roles} role`);
+    }
+  });
+
+  it("states the store-user setup title (team key with the Admin role) in README.md and the security doc", () => {
+    // W11b writes the sentence; this guard is only required green at the final gate (W12)
+    const title = STORE_USER_SETUP.apple.title;
+    expect(title).toBe("Store-account users need a team key with the Admin role");
+    for (const doc of docs) {
+      const text = readFileSync(path.join(ROOT, doc), "utf8").replace(/\s+/g, " ").replace(/\*\*/g, "");
+      expect(text, doc).toContain(title);
     }
   });
 

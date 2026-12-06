@@ -1,0 +1,7 @@
+{
+  "name": "developers/4700000000000000001/users/new@acme.example",
+  "email": "new@acme.example",
+  "accessState": "INVITED",
+  "developerAccountPermissions": ["CAN_VIEW_APP_QUALITY_GLOBAL"],
+  "expirationTime": "2026-12-13T00:00:00Z"
+}

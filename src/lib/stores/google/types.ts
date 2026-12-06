@@ -60,9 +60,49 @@ export interface PlayBundle {
 export interface PlayReleaseContext {
   tracks: PlayTrack[];
   bundles: PlayBundle[];
+  /** the APKs of the same edit (apks.list), design v2-rework §2.4 */
+  apks: PlayBundle[];
   languages: string[];
   defaultLanguage: string | null;
   productionSummaries: PlayReleaseSummary[];
+}
+
+// ── Builds and store-account users (design v2-rework §2.4) ─────────────────────────────────────────────────
+
+export interface PlayArtifact {
+  versionCode: string;
+  type: 'bundle' | 'apk';
+  sha256: string | null;
+}
+
+export interface PlayBuildInventory {
+  artifacts: PlayArtifact[];
+  tracks: PlayTrack[];
+}
+
+/** the API string verbatim; known values: INVITED, INVITATION_EXPIRED, ACCESS_GRANTED, ACCESS_EXPIRED; others pass through */
+export type PlayAccessState = string;
+
+export interface PlayGrant {
+  packageName: string;
+  appLevelPermissions: string[];
+}
+
+export interface PlayDeveloperUser {
+  email: string;
+  accessState: PlayAccessState;
+  /** enum names verbatim; unknown values pass through */
+  developerAccountPermissions: string[];
+  /** from User.grants (output only); packageName '' = draft app */
+  grants: PlayGrant[];
+  /** true = cannot be fully managed by the API (always for the owner) */
+  partial: boolean;
+  expirationTime: string | null;
+}
+
+export interface PlayUserCreateInput {
+  email: string;
+  developerAccountPermissions: string[];
 }
 
 export interface PromoteInput {

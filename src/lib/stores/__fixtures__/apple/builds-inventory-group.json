@@ -1,0 +1,121 @@
+{
+  "data": [
+    {
+      "type": "builds",
+      "id": "b-415",
+      "attributes": {
+        "version": "415",
+        "uploadedDate": "2026-10-01T10:00:00-07:00",
+        "expirationDate": "2027-01-07T10:00:00-08:00",
+        "expired": false,
+        "processingState": "VALID",
+        "buildAudienceType": "APP_STORE_ELIGIBLE",
+        "usesNonExemptEncryption": false
+      },
+      "relationships": {
+        "preReleaseVersion": {
+          "data": {
+            "type": "preReleaseVersions",
+            "id": "prv-330"
+          }
+        },
+        "buildBetaDetail": {
+          "data": null
+        },
+        "betaGroups": {
+          "data": [
+            {
+              "type": "betaGroups",
+              "id": "bg-team"
+            },
+            {
+              "type": "betaGroups",
+              "id": "bg-public"
+            }
+          ]
+        },
+        "appStoreVersion": {
+          "data": {
+            "type": "appStoreVersions",
+            "id": "asv-320"
+          }
+        },
+        "betaAppReviewSubmission": {
+          "data": null
+        }
+      }
+    }
+  ],
+  "included": [
+    {
+      "type": "preReleaseVersions",
+      "id": "prv-331",
+      "attributes": {
+        "version": "3.3.1",
+        "platform": "IOS"
+      }
+    },
+    {
+      "type": "preReleaseVersions",
+      "id": "prv-330",
+      "attributes": {
+        "version": "3.3.0",
+        "platform": "IOS"
+      }
+    },
+    {
+      "type": "buildBetaDetails",
+      "id": "bbd-420",
+      "attributes": {
+        "internalBuildState": "IN_BETA_TESTING",
+        "externalBuildState": "READY_FOR_BETA_SUBMISSION",
+        "autoNotifyEnabled": true
+      }
+    },
+    {
+      "type": "betaGroups",
+      "id": "bg-team",
+      "attributes": {
+        "name": "Team",
+        "isInternalGroup": true,
+        "publicLinkEnabled": false,
+        "publicLink": null,
+        "hasAccessToAllBuilds": true
+      }
+    },
+    {
+      "type": "betaGroups",
+      "id": "bg-public",
+      "attributes": {
+        "name": "Public Beta",
+        "isInternalGroup": false,
+        "publicLinkEnabled": true,
+        "publicLink": "https://testflight.apple.com/join/AbCdEf12",
+        "hasAccessToAllBuilds": false,
+        "publicLinkId": "AbCdEf12",
+        "publicLinkLimitEnabled": true,
+        "publicLinkLimit": 500
+      }
+    },
+    {
+      "type": "appStoreVersions",
+      "id": "asv-320",
+      "attributes": {
+        "versionString": "3.2.0",
+        "appVersionState": "READY_FOR_DISTRIBUTION",
+        "appStoreState": "READY_FOR_SALE"
+      }
+    },
+    {
+      "type": "appStoreVersions",
+      "id": "asv-331",
+      "attributes": {
+        "versionString": "3.3.1",
+        "appStoreState": "PREPARE_FOR_SUBMISSION"
+      }
+    }
+  ],
+  "links": {
+    "self": "https://api.appstoreconnect.apple.com/v1/builds"
+  }
+}

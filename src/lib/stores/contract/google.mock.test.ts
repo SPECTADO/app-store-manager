@@ -23,6 +23,9 @@ googleContract('mock', async () => {
     scratchTrack: 'alpha',
     versionCode: '336',
     mutations: true,
+    developerId: FIXTURE_IDS.googleDeveloperId,
+    inviteEmail: 'contract-invitee@acme.example',
+    users: true,
     stats: { bucket: 'pubsite_prod_rev_01234567890123456789', now: clock.now },
   };
 });
@@ -242,6 +245,34 @@ describe('Google mock rules and timed transitions (store-adapter.md §5)', () =>
       expect(rc.bundles[0]?.sha256).toMatch(/^[0-9a-f]{64}$/);
       expect(rc).toMatchObject({ languages: ['en-US', 'cs-CZ'], defaultLanguage: 'en-US' });
       expect(rc.productionSummaries).toHaveLength(2);
+    });
+
+    it('getReleaseContext lists the APKs of the same edit', async () => {
+      const rc = await store.getReleaseContext(PKG.tickets);
+      expect(rc.apks.map((a) => a.versionCode)).toEqual(['300']);
+      expect(rc.apks[0]?.sha256).toMatch(/^[0-9a-f]{64}$/);
+      expect((await store.getReleaseContext(PKG.scanner)).apks).toEqual([]);
+    });
+
+    it('listBuilds: bundles then apks with deterministic sha256, tracks as readAppState, no edit left open', async () => {
+      const inv = await store.listBuilds(PKG.tickets);
+      expect(inv.artifacts.filter((a) => a.type === 'apk').map((a) => a.versionCode)).toEqual(['300']);
+      expect(inv.artifacts.filter((a) => a.type === 'bundle').map((a) => a.versionCode)).toEqual(world.google[PKG.tickets]?.bundles);
+      expect(inv.artifacts.every((a) => /^[0-9a-f]{64}$/.test(a.sha256 ?? ''))).toBe(true);
+      expect(inv.tracks).toEqual((await store.readAppState(PKG.tickets)).tracks);
+      expect(inv.tracks.some((t) => t.track === 'partners')).toBe(true);
+      expect(await store.listBuilds(PKG.tickets)).toEqual(inv);
+      expect(world.google[PKG.tickets]?.openEdit).toBeNull();
+      await expectStoreError(store.listBuilds('com.example.unknown'), ['not_found']);
+    });
+
+    it('an APK versionCode is promotable', async () => {
+      const r = await store.promote(PKG.tickets, { track: 'partners', versionCode: '300', status: 'draft', expectSuperseded: [] });
+      expect(r.sent.some((x) => x.versionCodes.includes('300'))).toBe(true);
+    });
+
+    it('there is no tester write method (the API has none)', () => {
+      expect(Object.keys(store).filter((k) => /tester/i.test(k))).toEqual(['getTrackTesters']);
     });
 
     it('getTrackTesters returns the tester Google Groups', async () => {

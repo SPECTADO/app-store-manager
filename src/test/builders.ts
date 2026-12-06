@@ -2,11 +2,15 @@ import type {
   AppleAppState,
   AppleBetaGroup,
   AppleBuild,
+  AppleInventoryBuild,
   AppleSubmission,
+  AppleTeamInvitation,
+  AppleTeamUser,
   AppleVersion,
 } from '@/lib/stores/apple/types';
 import type {
   GoogleAppState,
+  PlayDeveloperUser,
   PlayReleaseSummary,
   PlayTrack,
   PlayTrackKind,
@@ -61,6 +65,46 @@ export function aGroup(over: Partial<AppleBetaGroup> = {}): AppleBetaGroup {
     hasAccessToAllBuilds: false,
     publicLinkEnabled: false,
     publicLink: null,
+    publicLinkId: null,
+    publicLinkLimitEnabled: false,
+    publicLinkLimit: null,
+    ...over,
+  };
+}
+
+/** A build of the on-demand inventory (design v2-rework §2.2); no store version unless given. */
+export function anInventoryBuild(over: Partial<AppleInventoryBuild> = {}): AppleInventoryBuild {
+  return { ...aBuild(), storeVersion: null, ...over };
+}
+
+/** An App Store Connect team user (design v2-rework §2.2): a developer limited to no apps unless given. */
+export function aTeamUser(over: Partial<AppleTeamUser> = {}): AppleTeamUser {
+  return {
+    id: 'ascu-1',
+    username: 'user@example.com',
+    firstName: 'Test',
+    lastName: 'User',
+    roles: ['DEVELOPER'],
+    allAppsVisible: false,
+    provisioningAllowed: false,
+    visibleApps: [],
+    visibleAppsTruncated: false,
+    ...over,
+  };
+}
+
+export function aTeamInvitation(over: Partial<AppleTeamInvitation> = {}): AppleTeamInvitation {
+  return {
+    id: 'ascinv-1',
+    email: 'invitee@example.com',
+    firstName: 'New',
+    lastName: 'User',
+    roles: ['DEVELOPER'],
+    allAppsVisible: false,
+    provisioningAllowed: false,
+    visibleApps: [],
+    visibleAppsTruncated: false,
+    expirationDate: null,
     ...over,
   };
 }
@@ -95,6 +139,19 @@ export function aTrack(over: Partial<PlayTrack> = {}): PlayTrack {
 
 export function aSummary(over: Partial<PlayReleaseSummary> = {}): PlayReleaseSummary {
   return { releaseName: null, track: 'production', versionCodes: ['1'], lifecycle: 'PUBLISHED', ...over };
+}
+
+/** A Play developer-account user (design v2-rework §2.4): access granted, no permissions unless given. */
+export function aDeveloperUser(over: Partial<PlayDeveloperUser> = {}): PlayDeveloperUser {
+  return {
+    email: 'user@example.com',
+    accessState: 'ACCESS_GRANTED',
+    developerAccountPermissions: [],
+    grants: [],
+    partial: false,
+    expirationTime: null,
+    ...over,
+  };
 }
 
 export function aGoogleState(over: Partial<GoogleAppState> = {}): GoogleAppState {

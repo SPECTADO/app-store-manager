@@ -7,6 +7,10 @@ export interface BuildPickerOption {
   versionCode: string;
   /** release name, or "versionCode N (sha256…), not on any track" */
   label: string;
+  /** AAB (bundle) or APK; shown as a prefix when given */
+  type?: 'bundle' | 'apk';
+  /** why the build cannot be picked; the option is disabled and the reason is appended */
+  disabledReason?: string | null;
 }
 
 export interface BuildPickerProps {
@@ -18,6 +22,15 @@ export interface BuildPickerProps {
   /** allow typing a versionCode that is not in the list (validated server-side against bundles) */
   allowManual?: boolean;
   error?: string[];
+}
+
+const TYPE_LABEL = { bundle: 'AAB', apk: 'APK' } as const;
+
+/** "AAB · 3.3.1 (331): not on any track" and, when disabled, " (cannot be sent: reason)". */
+export function buildOptionText(o: BuildPickerOption): string {
+  const prefix = o.type ? `${TYPE_LABEL[o.type]} · ` : '';
+  const suffix = o.disabledReason ? ` (cannot be sent: ${o.disabledReason})` : '';
+  return `${prefix}${o.label}${suffix}`;
 }
 
 /** Presentational: a build <select> plus an optional manual versionCode input. State stays in the form. */
@@ -35,8 +48,8 @@ export function BuildPicker({
         <Select id={`${name}-select`} name={name} defaultValue={defaultValue ?? ''} required={!allowManual}>
           <option value="">{options.length === 0 ? 'No builds found' : 'Select a build'}</option>
           {options.map((o) => (
-            <option key={o.versionCode} value={o.versionCode}>
-              {o.label}
+            <option key={o.versionCode} value={o.versionCode} disabled={Boolean(o.disabledReason)}>
+              {buildOptionText(o)}
             </option>
           ))}
         </Select>

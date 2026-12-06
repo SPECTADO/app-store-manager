@@ -85,6 +85,16 @@ export function throwFault(
   });
 }
 
+/**
+ * Grants or withdraws store-user management in the mock world (design v2-rework §2.5): Apple flips
+ * `appleTeam.canManageUsers` (a key with or without the Admin role), Google `playDeveloper.canManageUsers` (the
+ * service account with or without "Admin (all permissions)"). Used by the health-page mock controls and tests.
+ */
+export function setMockUserManagement(world: MockWorld, store: StoreName, enabled: boolean): void {
+  if (store === 'apple') world.appleTeam.canManageUsers = enabled;
+  else world.playDeveloper.canManageUsers = enabled;
+}
+
 export interface MockErrorInit {
   code?: string;
   httpStatus?: number;

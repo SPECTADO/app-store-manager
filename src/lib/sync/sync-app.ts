@@ -11,6 +11,7 @@ import { log, redact } from '@/lib/log';
 import { runtime } from '@/lib/runtime';
 import { StoreError, isStoreError } from '@/lib/stores/errors';
 import { registry } from '@/lib/stores/registry';
+import { patchAccountHealth } from '@/lib/sync/account-health';
 
 export type { SyncTrigger } from '@/lib/domain/types';
 
@@ -136,14 +137,19 @@ function writeOk(
       .values(values)
       .onConflictDoUpdate({ target: snapshots.storeAppId, set: values })
       .run();
-    const account = tx.select().from(storeAccounts).where(eq(storeAccounts.id, accountId)).get();
-    if (account) {
-      const health: AccountHealth = { ...account.health, lastOkAt: at };
-      if (rateLimit) health.rateLimit = { ...rateLimit, at };
-      const lastKind = health.lastError?.kind;
-      if (lastKind === 'auth' || lastKind === 'permission') delete health.lastError;
-      tx.update(storeAccounts).set({ health }).where(eq(storeAccounts.id, accountId)).run();
-    }
+    // read-modify-write of the current health (design v2-rework §4.2): fields written by other paths, such as
+    // usersAccess, survive the sync
+    patchAccountHealth(
+      accountId,
+      (current) => {
+        const health: AccountHealth = { ...current, lastOkAt: at };
+        if (rateLimit) health.rateLimit = { ...rateLimit, at };
+        const lastKind = health.lastError?.kind;
+        if (lastKind === 'auth' || lastKind === 'permission') delete health.lastError;
+        return health;
+      },
+      tx,
+    );
     if (app.store === 'google' && app.managedPublishing === 'unknown' && sawApprovedNotPublished(snapshot)) {
       tx.update(storeApps).set({ managedPublishing: 'on' }).where(eq(storeApps.id, app.id)).run();
     }
@@ -179,11 +185,7 @@ function writeError(app: StoreAppRow, accountId: string, e: unknown, t0: number,
       })
       .run();
     if (HEALTH_ERROR_KINDS.includes(error.kind)) {
-      const account = tx.select().from(storeAccounts).where(eq(storeAccounts.id, accountId)).get();
-      if (account) {
-        const health: AccountHealth = { ...account.health, lastError: { ...error } };
-        tx.update(storeAccounts).set({ health }).where(eq(storeAccounts.id, accountId)).run();
-      }
+      patchAccountHealth(accountId, (current) => ({ ...current, lastError: { ...error } }), tx);
     }
   });
 }

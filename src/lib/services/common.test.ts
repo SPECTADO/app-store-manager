@@ -14,14 +14,17 @@ import { createMockWorld, mockWorld } from '@/lib/stores/mock/world';
 import { registry } from '@/lib/stores/registry';
 import { shutdown } from '@/lib/sync/scheduler';
 import { refreshApp } from '@/lib/sync/sync-app';
-import { insertMember } from '@/test/actors';
+import { adminActor, insertAdmin, insertMember } from '@/test/actors';
 import { createTestDb } from '@/test/db';
 import { createFakeClock } from '@/test/fake-clock';
 import {
   POST_ACTION_REFRESH_DELAY_MS,
+  assertAdmin,
   assertAllowed,
   loadStoreApp,
+  runAccountAction,
   runStoreAction,
+  runStoreBatch,
   storeFor,
 } from './common';
 
@@ -317,4 +320,235 @@ describe('flow 8: an action during an in-flight sync gets a post-mutation snapsh
       target: 'Tickets · TestFlight',
     };
   }
+});
+
+describe('assertAdmin', () => {
+  it('passes an admin and refuses a member with a GuardError', () => {
+    expect(() => assertAdmin(adminActor)).not.toThrow();
+    expect(() => assertAdmin(actor)).toThrowError(new GuardError('Administrators only'));
+  });
+});
+
+describe('runStoreBatch', () => {
+  const spec = (over: Record<string, unknown> = {}) => ({
+    actor,
+    storeAppId: apple.app.id,
+    store: 'apple' as const,
+    action: 'apple.build.expire' as const,
+    items: ['a', 'b', 'c'] as readonly string[],
+    prepare: async () => ({ bad: 'b' }),
+    guard: (item: string, p: { bad: string }) => (item === p.bad ? 'Not allowed' : null),
+    target: (item: string) => `build ${item}`,
+    params: (item: string) => ({ buildId: item }),
+    run: async (item: string) => item.toUpperCase(),
+    ...over,
+  });
+
+  it('returns per-item results, audits one row per item (refusal as guard) and refreshes once', async () => {
+    const prepare = vi.fn(async () => ({ bad: 'b' }));
+    const spy = vi.spyOn(registry.apple(apple.account), 'readAppState');
+    const results = await runStoreBatch(spec({ prepare }));
+    expect(results).toEqual([
+      { item: 'a', status: 'ok', value: 'A' },
+      { item: 'b', status: 'refused', message: 'Not allowed' },
+      { item: 'c', status: 'ok', value: 'C' },
+    ]);
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(audit().map((r) => [r.target, r.outcome, r.errorKind])).toEqual([
+      ['build a', 'ok', null],
+      ['build b', 'error', 'guard'],
+      ['build c', 'ok', null],
+    ]);
+    expect(audit()[0]).toMatchObject({ storeAppId: apple.app.id, storeAccountId: apple.account.id, userId: actor.id });
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(runtime().timers.size).toBe(1);
+  });
+
+  it('writes each pending row before the item runs', async () => {
+    const seen: (string | undefined)[] = [];
+    await runStoreBatch(
+      spec({
+        guard: () => null,
+        run: async () => {
+          seen.push(audit().at(-1)?.outcome);
+          return 1;
+        },
+      }),
+    );
+    expect(seen).toEqual(['pending', 'pending', 'pending']);
+  });
+
+  it('stops after a permission error: the rest is skipped and not audited', async () => {
+    const err = new StoreError({ kind: 'permission', store: 'apple', op: 'x', message: 'no' });
+    const run = vi.fn(async (item: string) => {
+      if (item === 'a') throw err;
+      return item;
+    });
+    const results = await runStoreBatch(spec({ run, guard: () => null }));
+    expect(results.map((r) => r.status)).toEqual(['error', 'skipped', 'skipped']);
+    expect(results[0]).toMatchObject({ kind: 'permission' });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(audit()).toHaveLength(1);
+    expect(audit()[0]).toMatchObject({ outcome: 'error', errorKind: 'permission' });
+  });
+
+  it('continues after a non-stopping error and reports it', async () => {
+    const err = new StoreError({ kind: 'state_conflict', store: 'apple', op: 'x', message: 'busy' });
+    const results = await runStoreBatch(
+      spec({ guard: () => null, run: async (item: string) => (item === 'a' ? Promise.reject(err) : item) }),
+    );
+    expect(results.map((r) => r.status)).toEqual(['error', 'ok', 'ok']);
+  });
+
+  it('a GuardError thrown inside run is a refused item, audited as guard, and the batch goes on', async () => {
+    const results = await runStoreBatch(
+      spec({
+        guard: () => null,
+        run: async (item: string) => (item === 'a' ? Promise.reject(new GuardError('Changed meanwhile')) : item),
+      }),
+    );
+    expect(results).toEqual([
+      { item: 'a', status: 'refused', message: 'Changed meanwhile' },
+      { item: 'b', status: 'ok', value: 'b' },
+      { item: 'c', status: 'ok', value: 'c' },
+    ]);
+    expect(audit().map((r) => [r.outcome, r.errorKind])).toEqual([
+      ['error', 'guard'],
+      ['ok', null],
+      ['ok', null],
+    ]);
+  });
+
+  it('a throwing prepare refuses the whole batch with one audit row and no store write', async () => {
+    const run = vi.fn();
+    const spy = vi.spyOn(registry.apple(apple.account), 'readAppState');
+    await expect(runStoreBatch(spec({ prepare: async () => Promise.reject(new GuardError('No build list')), run }))).rejects.toThrow(
+      'No build list',
+    );
+    expect(run).not.toHaveBeenCalled();
+    expect(spy).not.toHaveBeenCalled();
+    expect(audit()).toHaveLength(1);
+    expect(audit()[0]).toMatchObject({ outcome: 'error', errorKind: 'guard', storeAppId: apple.app.id });
+  });
+
+  it('does not refresh when every item is refused', async () => {
+    const spy = vi.spyOn(registry.apple(apple.account), 'readAppState');
+    await runStoreBatch(spec({ guard: () => 'no' }));
+    expect(spy).not.toHaveBeenCalled();
+    expect(runtime().timers.size).toBe(0);
+    expect(audit()).toHaveLength(3);
+  });
+
+  it('is refused while a restore runs and registers on runtime().actions', async () => {
+    const pending = runStoreBatch(spec());
+    expect(runtime().actions.size).toBe(1);
+    await pending;
+    expect(runtime().actions.size).toBe(0);
+    runtime().backup.restoring = true;
+    await expect(runStoreBatch(spec())).rejects.toBeInstanceOf(GuardError);
+    runtime().backup.restoring = false;
+  });
+});
+
+describe('runAccountAction', () => {
+  let admin: Actor;
+  const health = (id: string) => database.select().from(storeAccounts).where(eq(storeAccounts.id, id)).get()?.health;
+  const base = () => ({
+    actor: admin,
+    storeAccountId: apple.account.id,
+    store: 'apple' as const,
+    action: 'apple.user.invite' as const,
+    target: (a: StoreAccountRow) => `${a.label} · users`,
+    params: { email: 'x@y.example' },
+    check: async () => undefined,
+    run: async () => 'done',
+  });
+  beforeEach(() => {
+    admin = insertAdmin(database);
+  });
+
+  it('writes the pending row first, finalizes ok, sets usersAccess ok and does not refresh', async () => {
+    const spy = vi.spyOn(registry.apple(apple.account), 'readAppState');
+    let during: string | undefined;
+    const result = await runAccountAction({
+      ...base(),
+      run: async () => {
+        during = audit()[0]?.outcome;
+        return 'done';
+      },
+    });
+    expect(result).toBe('done');
+    expect(during).toBe('pending');
+    expect(audit()[0]).toMatchObject({
+      outcome: 'ok',
+      userId: admin.id,
+      store: 'apple',
+      storeAccountId: apple.account.id,
+      storeAppId: null,
+      productId: null,
+      target: 'apple acc · users',
+    });
+    expect(health(apple.account.id)?.usersAccess?.status).toBe('ok');
+    expect(spy).not.toHaveBeenCalled();
+    expect(runtime().timers.size).toBe(0);
+  });
+
+  it('refuses a non-admin actor, audited as guard, without check or run', async () => {
+    const check = vi.fn();
+    const run = vi.fn();
+    await expect(runAccountAction({ ...base(), actor, check, run })).rejects.toThrow('Administrators only');
+    expect(check).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+    expect(audit()).toHaveLength(1);
+    expect(audit()[0]).toMatchObject({ outcome: 'error', errorKind: 'guard', userId: actor.id, storeAccountId: apple.account.id });
+    expect(health(apple.account.id)?.usersAccess).toBeUndefined();
+  });
+
+  it('audits an unknown account and a store mismatch as guard', async () => {
+    await expect(runAccountAction({ ...base(), storeAccountId: 'nope' })).rejects.toThrow('Store account not found');
+    await expect(runAccountAction({ ...base(), storeAccountId: google.account.id })).rejects.toBeInstanceOf(GuardError);
+    expect(audit().map((r) => r.errorKind)).toEqual(['guard', 'guard']);
+  });
+
+  it('a GuardError from check is audited as guard and leaves usersAccess alone', async () => {
+    const run = vi.fn();
+    await expect(
+      runAccountAction({ ...base(), check: async () => Promise.reject(new GuardError('Last admin')), run }),
+    ).rejects.toThrow('Last admin');
+    expect(run).not.toHaveBeenCalled();
+    expect(audit()[0]).toMatchObject({ outcome: 'error', errorKind: 'guard', errorMessage: 'Last admin' });
+    expect(health(apple.account.id)?.usersAccess).toBeUndefined();
+  });
+
+  it('a permission StoreError from run sets usersAccess forbidden and is rethrown', async () => {
+    const err = new StoreError({ kind: 'permission', store: 'apple', op: 'x', message: 'no' });
+    await expect(runAccountAction({ ...base(), run: async () => Promise.reject(err) })).rejects.toBe(err);
+    expect(audit()[0]).toMatchObject({ outcome: 'error', errorKind: 'permission' });
+    expect(health(apple.account.id)?.usersAccess?.status).toBe('forbidden');
+  });
+
+  it('a permission StoreError from check also sets forbidden, preserving other health fields', async () => {
+    database.update(storeAccounts).set({ health: { lastOkAt: 5 } }).where(eq(storeAccounts.id, apple.account.id)).run();
+    const err = new StoreError({ kind: 'permission', store: 'apple', op: 'x', message: 'no' });
+    await expect(runAccountAction({ ...base(), check: async () => Promise.reject(err) })).rejects.toBe(err);
+    expect(audit()[0]).toMatchObject({ outcome: 'error', errorKind: 'permission' });
+    expect(health(apple.account.id)).toMatchObject({ lastOkAt: 5, usersAccess: { status: 'forbidden' } });
+  });
+
+  it('a non-permission error does not touch usersAccess', async () => {
+    const err = new StoreError({ kind: 'transient', store: 'apple', op: 'x', message: 'down' });
+    await expect(runAccountAction({ ...base(), run: async () => Promise.reject(err) })).rejects.toBe(err);
+    expect(health(apple.account.id)?.usersAccess).toBeUndefined();
+  });
+
+  it('is refused during a restore and registered on runtime().actions until it settles', async () => {
+    const pending = runAccountAction(base());
+    expect(runtime().actions.size).toBe(1);
+    await pending;
+    expect(runtime().actions.size).toBe(0);
+    runtime().backup.restoring = true;
+    await expect(runAccountAction(base())).rejects.toBeInstanceOf(GuardError);
+    runtime().backup.restoring = false;
+    expect(audit()).toHaveLength(1);
+  });
 });

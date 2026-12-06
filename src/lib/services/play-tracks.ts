@@ -2,12 +2,16 @@ import { eq } from 'drizzle-orm';
 import { snapshots } from '@/db/schema';
 import { GuardError } from '@/lib/actions/result';
 import { db } from '@/lib/db';
+import { classifyTrack, trackSummaries } from '@/lib/domain/classify-google';
+import { playReleaseSlot } from '@/lib/domain/channels';
 import { type PlayCandidate, allowedPromote, candidateVersionCodes, playCandidates, promoteTargets } from '@/lib/domain/play-candidates';
-import type { Actor } from '@/lib/domain/types';
+import { compareVersionCodes, joinReleases } from '@/lib/domain/release-stage';
+import type { Actor, ChannelRow, ChannelSlot } from '@/lib/domain/types';
 import type { GoogleStore } from '@/lib/stores/google/interface';
 import { planTrackUpdate, releaseKey } from '@/lib/stores/google/plan-track-update';
 import type { PlayReleaseContext, PlayTrackRelease } from '@/lib/stores/google/types';
 import { loadStoreApp, runStoreAction, storeFor } from './common';
+import { getPlayJoinLinks } from './play-links';
 import type { LoadedStoreApp } from './common';
 
 /**
@@ -35,7 +39,7 @@ export interface PromoteContext {
 function toContext(packageName: string, ctx: PlayReleaseContext, labels: Record<string, string>): PromoteContext {
   return {
     packageName,
-    candidates: playCandidates({ tracks: ctx.tracks, bundles: ctx.bundles, productionSummaries: ctx.productionSummaries }, labels),
+    candidates: playCandidates({ tracks: ctx.tracks, bundles: ctx.bundles, apks: ctx.apks, productionSummaries: ctx.productionSummaries }, labels),
     targets: promoteTargets(ctx.tracks),
     languages: ctx.languages,
   };
@@ -145,7 +149,7 @@ export async function promoteToTrack(actor: Actor, input: PromoteCommit): Promis
     },
     async check({ loaded, store }) {
       const ctx = await store.getReleaseContext(loaded.app.storeRef);
-      const refusal = allowedPromote(input.track, input.versionCode, playCandidates({ tracks: ctx.tracks, bundles: ctx.bundles }));
+      const refusal = allowedPromote(input.track, input.versionCode, playCandidates({ tracks: ctx.tracks, bundles: ctx.bundles, apks: ctx.apks }));
       if (refusal) throw new GuardError(REFUSALS[refusal]);
     },
     run: async ({ loaded, store }) =>
@@ -165,4 +169,71 @@ export async function getTrackTesters(storeAppId: string, track: string): Promis
   const known = snapshotGoogle(storeAppId)?.tracks.some((t) => t.track === track);
   if (!known) throw new GuardError('Unknown track for this app');
   return googleStoreOf(loaded).getTrackTesters(loaded.app.storeRef, track);
+}
+
+// ── Channels (design v2-rework §4.6) ───────────────────────────────────────────────────────────────────────
+
+export interface PlayChannelListView {
+  /** Play rows of `snapshot.channels ?? []`, production excluded: internal, every closed track, open only when used */
+  channels: ChannelRow[];
+  /** a stored join link per track */
+  links: Record<string, string>;
+}
+
+/** The Play channels of the last snapshot (no store call). */
+export function getPlayChannelList(storeAppId: string): PlayChannelListView {
+  const channels = (db().select().from(snapshots).where(eq(snapshots.storeAppId, storeAppId)).get()?.data?.channels ?? []).filter(
+    (c) => c.store === 'google' && c.kind !== 'production',
+  );
+  return { channels, links: getPlayJoinLinks(storeAppId) };
+}
+
+export interface PlayChannelRelease {
+  slot: ChannelSlot;
+  versionCodes: string[];
+  /** "completed" | "inProgress" | ... as the Play API reports it */
+  status: PlayTrackRelease['status'] | null;
+}
+
+export interface PlayChannelView {
+  track: string;
+  kind: 'internal' | 'closed' | 'open';
+  /** newest versionCode first, from a fresh edit joined with the snapshot's release summaries */
+  releases: PlayChannelRelease[];
+  /** every build the app has (bundles and APKs), for the "Send a build" picker */
+  promote: PromoteContext;
+  testers: { googleGroups: string[] } | { error: string };
+  joinLink: string | null;
+}
+
+/** One testing track on a fresh context: its releases with their channel state, the testers' Google Groups, the stored link. */
+export async function getPlayChannel(storeAppId: string, track: string): Promise<PlayChannelView> {
+  const kind = classifyTrack(track).kind;
+  if (kind !== 'internal' && kind !== 'closed' && kind !== 'open') throw new GuardError('Unknown channel for this app');
+  const loaded = await loadStoreApp(storeAppId);
+  const store = googleStoreOf(loaded);
+  const google = snapshotGoogle(storeAppId);
+  const [ctx, testers] = await Promise.all([
+    store.getReleaseContext(loaded.app.storeRef),
+    store.getTrackTesters(loaded.app.storeRef, track).then(
+      (t): { googleGroups: string[] } | { error: string } => t,
+      (e: unknown) => ({ error: e instanceof Error ? e.message : 'Could not read the tester groups' }),
+    ),
+  ]);
+  const labels = google?.versionLabels ?? {};
+  const joined = joinReleases(ctx.tracks.find((t) => t.track === track)?.releases ?? [], google ? trackSummaries(google.summaries, track) : null);
+  const releases = joined
+    .map((j): PlayChannelRelease => {
+      const slot = playReleaseSlot(j, labels);
+      return { slot: { ...slot, refs: { ...slot.refs, track } }, versionCodes: j.versionCodes, status: j.release?.status ?? null };
+    })
+    .sort((a, b) => compareVersionCodes(b.slot.build ?? '0', a.slot.build ?? '0'));
+  return {
+    track,
+    kind,
+    releases,
+    promote: toContext(loaded.app.storeRef, ctx, labels),
+    testers,
+    joinLink: getPlayJoinLinks(storeAppId)[track] ?? null,
+  };
 }

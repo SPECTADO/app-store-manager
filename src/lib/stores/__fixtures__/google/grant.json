@@ -1,0 +1,5 @@
+{
+  "name": "developers/4700000000000000001/users/tess@acme.example/grants/com.acme.scanner",
+  "packageName": "com.acme.scanner",
+  "appLevelPermissions": ["CAN_VIEW_FINANCIAL_DATA", "CAN_MANAGE_TRACK_USERS"]
+}

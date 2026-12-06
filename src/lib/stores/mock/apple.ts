@@ -7,13 +7,16 @@ import type {
   AppleCreateVersionInput,
   AppleReleaseContext,
   AppleSubmission,
+  AppleTeamUser,
   AppleTester,
   AppleTesterInput,
   AppleUpdateVersionInput,
   AppleVersion,
 } from '@/lib/stores/apple/types';
 import type { ProgressFn, StoreErrorKind } from '@/lib/stores/errors';
+import { createMockAppleBuildMethods } from './apple-builds';
 import { createMockAppleStatsMethods } from './apple-stats';
+import { createMockAppleUserMethods } from './apple-users';
 import { mockIconRead } from './icon';
 import { MOCK_BAD_APPLE_KEY_ID, type MockAppleApp, type MockWorld } from './fixture';
 import {
@@ -127,7 +130,13 @@ export function createMockAppleStore(opts: MockAppleOptions): AppleStore {
   const openVersion = (app: MockAppleApp) =>
     newestFirst(app.versions).find((v) => !APPLE_CLOSED_STATES.includes(v.state)) ?? null;
   const openSubmissions = (app: MockAppleApp) => app.submissions.filter((s) => OPEN_SUBMISSION_STATES.includes(s.state));
-  const ascUsers = (w: MockWorld) => Object.values(w.apple).flatMap((a) => a.ascUsers.map((u) => u.toLowerCase()));
+  /** Team users by username, case-insensitive (design v2-rework §2.5: the former per-app ascUsers). */
+  const teamUser = (w: MockWorld, email: string): AppleTeamUser | undefined => {
+    const wanted = email.trim().toLowerCase();
+    return w.appleTeam.users.find((u) => u.username.toLowerCase() === wanted);
+  };
+  /** An App Store Connect user of an app = a team user with allAppsVisible or the app in visibleApps. */
+  const isAppUser = (u: AppleTeamUser, appId: string) => u.allAppsVisible || u.visibleApps.some((a) => a.id === appId);
 
   function requireEditable(op: string, v: AppleVersion): void {
     if (!EDITABLE_STATES.includes(v.state)) {
@@ -149,6 +158,18 @@ export function createMockAppleStore(opts: MockAppleOptions): AppleStore {
     return b;
   }
 
+  /** Version train (as LIVE): a build attaches only to the version whose string is the build's marketing version. */
+  function requireTrain(op: string, versionString: string, b: AppleBuild): void {
+    if (b.marketingVersion !== null && b.marketingVersion !== versionString) {
+      throw fail(
+        op,
+        'validation',
+        `The build's version does not match: build ${b.number} is ${b.marketingVersion}, the version is ${versionString}`,
+        { code: 'ENTITY_ERROR.RELATIONSHIP.INVALID' },
+      );
+    }
+  }
+
   function requireUniqueVersionString(op: string, app: MockAppleApp, versionString: string, self?: AppleVersion): void {
     if (app.versions.some((v) => v !== self && v.versionString === versionString)) {
       throw fail(op, 'validation', `The version number ${versionString} has already been used`, {
@@ -167,6 +188,8 @@ export function createMockAppleStore(opts: MockAppleOptions): AppleStore {
 
   return {
     ...createMockAppleStatsMethods(begin),
+    ...createMockAppleBuildMethods(begin),
+    ...createMockAppleUserMethods(begin),
 
     async testConnection() {
       begin('testConnection', []);
@@ -203,7 +226,7 @@ export function createMockAppleStore(opts: MockAppleOptions): AppleStore {
         versions: clone(newestFirst(app.versions).slice(0, 20)),
         submissions: clone(openSubmissions(app)),
         localizations: clone(editable ? (app.localizations[editable.id] ?? []) : []),
-        builds: clone(syncBuilds(app.builds).filter((b) => b.audience === 'APP_STORE_ELIGIBLE').slice(0, 50)),
+        builds: clone(newestBuilds(app.builds).slice(0, 50)), // every state: eligibility is decided in the domain
         hasLiveHistory: hasLiveHistory(app),
       };
     },
@@ -216,8 +239,8 @@ export function createMockAppleStore(opts: MockAppleOptions): AppleStore {
 
     async findAscUser(email) {
       const w = begin('findAscUser', [email]);
-      const username = ascUsers(w).find((u) => u === email.trim().toLowerCase());
-      return username ? { id: `ascu-${username}`, username } : null;
+      const user = teamUser(w, email);
+      return user ? { id: user.id, username: user.username } : null;
     },
 
     async betaReviewPrecheck(appId, buildId) {
@@ -314,7 +337,8 @@ export function createMockAppleStore(opts: MockAppleOptions): AppleStore {
       if (!emailSchema.safeParse(email).success) {
         throw fail(op, 'validation', `'${input.email}' is not a valid email address`, { code: 'ENTITY_ERROR.ATTRIBUTE.INVALID' });
       }
-      if (group.isInternal && !ascUsers(w).includes(email)) {
+      const ascUser = teamUser(w, email);
+      if (group.isInternal && !(ascUser && isAppUser(ascUser, appId))) {
         throw fail(op, 'state_conflict', 'Tester(s) cannot be assigned: internal groups accept only App Store Connect users', {
           code: 'STATE_ERROR',
         });
@@ -362,6 +386,7 @@ export function createMockAppleStore(opts: MockAppleOptions): AppleStore {
       }
       requireUniqueVersionString(op, app, input.versionString);
       const b = input.buildId ? requireReleasableBuild(op, app, input.buildId) : null;
+      if (b) requireTrain(op, input.versionString, b);
       const v: AppleVersion = {
         id: nextId(w),
         versionString: input.versionString,
@@ -385,6 +410,8 @@ export function createMockAppleStore(opts: MockAppleOptions): AppleStore {
       requireEditable(op, v);
       if (patch.versionString !== undefined) {
         requireUniqueVersionString(op, app, patch.versionString, v);
+        const held = v.build ? app.builds.find((x) => x.id === v.build?.id) : undefined;
+        if (held) requireTrain(op, patch.versionString, held);
         v.versionString = patch.versionString;
       }
       if (patch.releaseType !== undefined) v.releaseType = patch.releaseType;
@@ -396,6 +423,7 @@ export function createMockAppleStore(opts: MockAppleOptions): AppleStore {
       const { app, item: v } = versionById(w, op, versionId);
       requireEditable(op, v);
       const b = requireReleasableBuild(op, app, buildId);
+      requireTrain(op, v.versionString, b);
       v.build = { id: b.id, number: b.number };
     },
 
@@ -581,11 +609,13 @@ function newestFirst(versions: AppleVersion[]): AppleVersion[] {
   return [...versions].sort((a, b) => b.createdDate.localeCompare(a.createdDate));
 }
 
-/** What the sync read (call B) returns: valid, unexpired builds, newest upload first. */
+function newestBuilds(builds: AppleBuild[]): AppleBuild[] {
+  return [...builds].sort((a, b) => b.uploadedDate.localeCompare(a.uploadedDate));
+}
+
+/** What the sync read (call B) returns: processing and valid builds that are not expired, newest upload first. */
 function syncBuilds(builds: AppleBuild[]): AppleBuild[] {
-  return builds
-    .filter((b) => b.processingState === 'VALID' && !b.expired)
-    .sort((a, b) => b.uploadedDate.localeCompare(a.uploadedDate));
+  return newestBuilds(builds).filter((b) => (b.processingState === 'PROCESSING' || b.processingState === 'VALID') && !b.expired);
 }
 
 /** Locales of a new version: those of the newest version that has localizations, else en-US. */

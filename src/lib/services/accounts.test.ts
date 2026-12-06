@@ -6,7 +6,8 @@ import type { AppDb } from '@/lib/db';
 import { registry } from '@/lib/stores/registry';
 import { MOCK_BAD_APPLE_KEY_ID } from '@/lib/stores/mock/fixture';
 import { mockAppleCredentials, mockGoogleCredentials } from '@/lib/stores/mock/credentials';
-import { insertAdmin } from '@/test/actors';
+import { patchAccountHealth } from '@/lib/sync/account-health';
+import { insertAdmin, insertMember } from '@/test/actors';
 import { createTestDb } from '@/test/db';
 import {
   appleSecretSchema,
@@ -22,6 +23,8 @@ import {
   normalizeBucketId,
   replaceSecret,
   setBucketId,
+  setDeveloperId,
+  developerIdSchema,
   testConnection,
 } from './accounts';
 
@@ -236,5 +239,67 @@ describe('Play statistics bucket (stats.md §6)', () => {
     await expect(setBucketId(admin, id, 'nope')).rejects.toThrow();
     const apple = await createAppleAccount(admin, { label: 'Acme', ...mockAppleCredentials() });
     await expect(setBucketId(admin, apple.id, 'pubsite_prod_rev_1')).rejects.toThrow('Only Google accounts');
+  });
+});
+
+describe('setDeveloperId (design v2-rework §4.8)', () => {
+  const healthOf = (id: string) => database.select().from(storeAccounts).where(eq(storeAccounts.id, id)).get()?.health;
+
+  it('validates: 5 to 25 digits or empty', () => {
+    for (const ok of ['12345', ' 1234567890123456789 ', '1'.repeat(25), '']) expect(developerIdSchema.safeParse(ok).success).toBe(true);
+    for (const bad of ['1234', '1'.repeat(26), '12a45', 'https://play.google.com/console/developers/123456']) {
+      expect(developerIdSchema.safeParse(bad).success).toBe(false);
+    }
+    expect(developerIdSchema.parse('')).toBeNull();
+    expect(developerIdSchema.parse(' 12345 ')).toBe('12345');
+  });
+
+  it('sets and clears, audits { from, to } with target "<account> · Developer ID"', async () => {
+    const admin = insertAdmin(database);
+    const { id } = await createGoogleAccount(admin, { label: 'Play', secret: mockGoogleCredentials() });
+    await setDeveloperId(admin, id, '4976000000000000001');
+    expect(getAccount(id)?.developerId).toBe('4976000000000000001');
+    await setDeveloperId(admin, id, '');
+    expect(getAccount(id)?.developerId).toBeNull();
+    expect(audits().filter((a) => a.action === 'account.developer_id_set')).toMatchObject([
+      { outcome: 'ok', storeAccountId: id, target: 'Play · Developer ID', params: { from: null, to: '4976000000000000001' } },
+      { outcome: 'ok', params: { from: '4976000000000000001', to: null } },
+    ]);
+  });
+
+  it('a member actor gets GuardError "Administrators only" and nothing changes', async () => {
+    const admin = insertAdmin(database);
+    const { id } = await createGoogleAccount(admin, { label: 'Play', secret: mockGoogleCredentials(), developerId: '11111' });
+    const member = insertMember(database);
+    await expect(setDeveloperId(member, id, '22222')).rejects.toThrow('Administrators only');
+    expect(getAccount(id)?.developerId).toBe('11111');
+    expect(audits().filter((a) => a.action === 'account.developer_id_set')).toHaveLength(0);
+  });
+
+  it('refuses an invalid id and an Apple account; stores nothing', async () => {
+    const admin = insertAdmin(database);
+    const { id } = await createGoogleAccount(admin, { label: 'Play', secret: mockGoogleCredentials() });
+    await expect(setDeveloperId(admin, id, 'abc')).rejects.toThrow();
+    expect(getAccount(id)?.developerId).toBeNull();
+    const apple = await createAppleAccount(admin, { label: 'Acme', ...mockAppleCredentials() });
+    await expect(setDeveloperId(admin, apple.id, '12345')).rejects.toThrow('Only Google accounts');
+  });
+
+  it('createGoogleAccount stores an optional Developer ID', async () => {
+    const admin = insertAdmin(database);
+    const { id } = await createGoogleAccount(admin, { label: 'Play', secret: mockGoogleCredentials(), developerId: '98765' });
+    expect(getAccount(id)?.developerId).toBe('98765');
+  });
+
+  it('replaceSecret clears usersAccess (and keeps the rest of the health)', async () => {
+    const admin = insertAdmin(database);
+    const g = mockGoogleCredentials();
+    const { id } = await createGoogleAccount(admin, { label: 'Play', secret: g });
+    patchAccountHealth(id, (h) => ({ ...h, usersAccess: { status: 'forbidden', at: 7 } }));
+    expect(healthOf(id)?.usersAccess).toEqual({ status: 'forbidden', at: 7 });
+    await replaceSecret(admin, id, { store: 'google', secret: g });
+    const after = healthOf(id);
+    expect(after?.usersAccess).toBeUndefined();
+    expect(after?.lastOkAt).toBeTypeOf('number');
   });
 });

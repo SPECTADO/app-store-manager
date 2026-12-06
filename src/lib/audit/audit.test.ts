@@ -116,6 +116,16 @@ describe('withAudit', () => {
     expect(Object.isFrozen(SYSTEM_ACTOR)).toBe(true);
   });
 
+  it('finalizes as internal when the thrown error cannot be described (kind outside the union)', async () => {
+    const odd = new StoreError({ store: 'apple', op: 'addBuildToGroup', kind: 'server' as never, message: 'boom' });
+    await expect(
+      withAudit(start, async () => {
+        throw odd;
+      }),
+    ).rejects.toBe(odd);
+    expect(rows()[0]).toMatchObject({ outcome: 'error', errorKind: 'internal' });
+  });
+
   it('does not call fn when the pending row cannot be written', async () => {
     const fn = vi.fn(async () => 1);
     await expect(withAudit({ ...start, actor: { ...start.actor, id: 'missing-user' } }, fn)).rejects.toThrow();
@@ -158,10 +168,46 @@ describe('recordAudit and sweep', () => {
 
 describe('params allow-lists', () => {
   it('has an entry for every action and never lists secret-looking free text', () => {
-    expect(Object.keys(AUDIT_PARAM_KEYS)).toHaveLength(40);
+    expect(Object.keys(AUDIT_PARAM_KEYS)).toHaveLength(53);
     for (const keys of Object.values(AUDIT_PARAM_KEYS)) {
       for (const k of keys) expect(k).not.toMatch(/email|notes|whatsNew|secret|password|token|p8|private/i);
     }
+  });
+
+  it('never lists personal data: emails and names go into target only (design v2-rework §6.2)', () => {
+    for (const keys of Object.values(AUDIT_PARAM_KEYS)) {
+      for (const k of keys) expect(k).not.toMatch(/email|username|firstName|lastName/i);
+    }
+  });
+
+  it('v2 actions keep their allow-lists (design v2-rework §6.1)', () => {
+    expect(AUDIT_PARAM_KEYS['apple.release.send']).toEqual([
+      'versionId',
+      'versionString',
+      'buildId',
+      'buildNumber',
+      'releaseType',
+      'phased',
+      'steps',
+    ]);
+    // submissionId / reused are progress, not params
+    expect(AUDIT_PARAM_KEYS['apple.release.send']).not.toContain('submissionId');
+    expect(AUDIT_PARAM_KEYS['apple.release.send']).not.toContain('reused');
+    expect(AUDIT_PARAM_KEYS['apple.tf.build_add']).toEqual(expect.arrayContaining(['steps', 'betaReview']));
+    expect(AUDIT_PARAM_KEYS['google.link.set']).toEqual(['track', 'cleared']);
+    expect(
+      filterParams('apple.user.invite', {
+        roles: ['DEVELOPER'],
+        allAppsVisible: false,
+        visibleAppIds: ['1'],
+        email: 'erin@acme.example',
+        firstName: 'Erin',
+      }),
+    ).toEqual({ roles: ['DEVELOPER'], allAppsVisible: false, visibleAppIds: ['1'] });
+    expect(filterParams('google.link.set', { track: 'alpha', cleared: false, url: 'https://play.google.com/apps/testing/x' })).toEqual({
+      track: 'alpha',
+      cleared: false,
+    });
   });
 
   it('drops unknown keys and undefined values', () => {

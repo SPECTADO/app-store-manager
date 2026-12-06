@@ -1,5 +1,7 @@
 import { ExternalLink } from 'lucide-react';
 import Link from 'next/link';
+import { ChannelRows } from '@/components/dashboard/channel-rows';
+import { entryHref } from '@/components/dashboard/entry-link';
 import { entryTitle } from '@/components/dashboard/entry-text';
 import { StatsCard } from '@/components/stats/stats-card';
 import { RefreshStatsButton } from '@/components/stats/refresh-stats-button';
@@ -8,14 +10,13 @@ import { Badge } from '@/components/ui/badge';
 import { buttonClass } from '@/components/ui/button';
 import { BucketChip } from '@/components/ui/bucket-chip';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
-import { RelativeTime } from '@/components/ui/relative-time';
-import { groupEntriesByBucket, stageLabel } from '@/lib/domain/dashboard';
+import { stageLabel } from '@/lib/domain/dashboard';
 import { APPLE_CONSOLE_URL, PLAY_CONSOLE_URL } from '@/lib/services/queries';
 import type { ProductAppView } from '@/lib/services/queries';
 import { RefreshButton } from './refresh-button';
 import { AppSyncAge } from './sync-status';
 
-/** One store pane of the product overview (screens.md §3): entries by bucket incl. drafts, stage, links, errors. */
+/** One store pane of the product overview (design v2-rework §1.3): channel rows, attention chips, stage, stats, console link, errors. */
 export function StorePane({
   productId,
   view,
@@ -31,9 +32,8 @@ export function StorePane({
   const { app, snapshot } = view;
   const data = snapshot?.data ?? null;
   const store = app.store;
-  const base = `/products/${productId}`;
   const stage = stageLabel(data?.stage ?? null);
-  const groups = groupEntriesByBucket(data?.entries ?? []);
+  const attention = (data?.entries ?? []).filter((e) => e.bucket === 'needs_action' || e.bucket === 'rejected');
 
   return (
     <Card>
@@ -67,12 +67,6 @@ export function StorePane({
           </Alert>
         ) : null}
         <div className="flex flex-wrap gap-2">
-          <Link href={`${base}/release/${store}`} className={buttonClass('primary', 'sm')}>
-            Open release wizard
-          </Link>
-          <Link href={`${base}/${store}`} className={buttonClass('secondary', 'sm')}>
-            {store === 'apple' ? 'Open TestFlight' : 'Open tracks'}
-          </Link>
           <a
             href={store === 'apple' ? APPLE_CONSOLE_URL(app.storeRef) : PLAY_CONSOLE_URL}
             target="_blank"
@@ -93,32 +87,22 @@ export function StorePane({
           <p className="text-sm text-gray-500">Waiting for the first sync. Use Refresh now to read the store.</p>
         ) : !data ? (
           <p className="text-sm text-gray-500">No data yet.</p>
-        ) : groups.length === 0 ? (
-          <p className="text-sm text-gray-500">Nothing to show: no versions, builds or releases found.</p>
         ) : (
-          <div className="space-y-4">
-            {groups.map(({ bucket, entries }) => (
-              <section key={bucket} aria-label={bucket}>
-                <h3 className="mb-1">
-                  <BucketChip bucket={bucket} count={entries.length} />
-                </h3>
-                <ul className="divide-y divide-gray-100 rounded-md border border-gray-200">
-                  {entries.map((e) => (
-                    <li key={e.key} className="px-3 py-2 text-sm" title={`Store state: ${e.rawState}`}>
-                      <div className="flex flex-wrap items-baseline justify-between gap-2">
-                        <span className="font-medium">{entryTitle(e)}</span>
-                        <span className="flex items-center gap-2 text-xs text-gray-500">
-                          {e.channel ? <span>{e.channel}</span> : null}
-                          <code className="rounded bg-gray-100 px-1">{e.rawState}</code>
-                          {e.since ? <RelativeTime value={e.since} now={now} /> : null}
-                        </span>
-                      </div>
-                      {e.hint ? <p className="mt-0.5 text-xs text-gray-600">{e.hint}</p> : null}
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ))}
+          <div className="space-y-3">
+            <ChannelRows productId={productId} channels={data.channels ?? []} />
+            {attention.length > 0 ? (
+              <ul className="flex flex-wrap gap-1" aria-label="Attention">
+                {attention.map((e) => (
+                  <li key={e.key}>
+                    <Link href={entryHref(productId, store, e)} title={e.hint ?? e.rawState}>
+                      <BucketChip bucket={e.bucket} title={e.hint ?? e.rawState} />
+                      <span className="sr-only"> {e.label}</span>
+                    </Link>
+                    <span className="ml-1 text-xs text-gray-600">{entryTitle(e)}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </div>
         )}
       </CardBody>

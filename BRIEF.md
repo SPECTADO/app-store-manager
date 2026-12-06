@@ -82,3 +82,57 @@ google-play-reporting.md, stats-definitions.md).
 - Mock mode produces deterministic stats. Missing data shows "n/a" with the reason.
 - Out of scope: Play Reporting API distinct users, Apple Sales Reports (vendor number),
   per-country or per-version breakdowns, charts.
+
+## Amendment 2026-12-06: rework around six primary functions (v2)
+
+Agreed with the owner (Ladislav Soukup) after a code gap analysis and a store-API feasibility check
+against the App Store Connect OpenAPI spec 4.6.1 and the androidpublisher v3 discovery document.
+Everything already built (usage stats, backup, audit log, health, advanced release controls) stays.
+
+### The six functions
+
+1. **Production.** Per store app, a view of the currently released version: version, build, state,
+   release type, rollout. Any eligible uploaded build can be sent to store review as a new version in
+   **one confirmed step**: pick a build, fill one form (Apple: version string prefilled from the build,
+   What's New, automatic or manual release, phased release; Google: release notes, optional staged
+   rollout), confirm once. Apple creates the version, attaches the build and submits. Builds that are
+   not eligible are listed with the reason. Cancel review, resubmit, manual release, phased and
+   rollout controls stay.
+2. **Pre-release channels.** Any uploaded, usable build can be sent to a test channel.
+   TestFlight: every existing beta group is managed as found; the team's usual pair is one internal
+   and one public (external) group. Adding a build to an external group submits it for beta review in
+   the same step when a review is needed. Google Play: the internal track and every closed track as
+   found; open testing is shown only when it holds a release. No creation or deletion of groups or
+   tracks.
+3. **Testers and join links.** TestFlight: add and remove testers per group (several emails at once),
+   show and copy the public link, enable or disable it, set or clear its tester limit.
+   Google Play: **read-only**. The API exposes only the Google Groups of a track (no individual
+   emails) and no join link, so the tool shows the Google Groups plus a join link an admin stored
+   for that track. Changes stay in Play Console.
+4. **Store account users.** The users of the App Store Connect team and of the Play Console
+   developer account (not the tool's own logins): list with roles and app access, invite, change
+   roles and app access, remove, cancel a pending invitation. Tool admins only, every change audited.
+   Needs an Apple API key with the Admin role, and for Google the Developer ID entered per account
+   plus a service account allowed to manage users. A weaker key gives a clear setup hint, not an error.
+5. **Builds.** Per store app, a list of all uploaded builds (Apple: also processing, invalid and
+   expired) with version, build number, upload date, state and where each is used. Apple: multi-select
+   bulk **expire** (the API has no delete; expiry is irreversible, so the UI says "expire"). Builds
+   in the live version or in store review cannot be selected; builds in a test group need an extra
+   confirmation. Per-build result report. Tool admins only. Google: read-only list (versionCode,
+   label, tracks); the Play API cannot delete or deactivate an artifact.
+6. **Dashboard.** Per product and store, one row per channel: production, each TestFlight group,
+   Play internal, each Play closed track (open testing when used), with version, build and one state
+   from a fixed vocabulary (available, in review, waiting for review, rejected, rolling out, halted,
+   approved, processing, needs action, empty). Links lead to the channel's management screen. Icons,
+   usage stats, the "needs attention" filter and the sync stamp stay.
+
+### Unchanged
+- Tool logins keep two roles, admin and member. Members operate production, channels and testers;
+  admins additionally manage store-account users, expire builds, and everything that was admin-only.
+- iOS only on the Apple side. No binary upload. Mock adapters first; live validation by the owner.
+
+### Done when
+- In mock mode each of the six functions can be walked end to end in the UI, every mutation is in the
+  audit log, and `pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm build` are green.
+- README, ARCHITECTURE.md, the design docs and ADRs describe what was built, including the API limits
+  above.

@@ -137,7 +137,9 @@ export type AppleReleaseAction =
   | 'disablePhased'
   | 'pausePhased'
   | 'resumePhased'
-  | 'completePhased';
+  | 'completePhased'
+  /** one-step send (design v2-rework §3.5): create/reuse the version, attach the build, submit */
+  | 'sendToReview';
 
 export type PlayReleaseAction = 'startRelease' | 'setFraction' | 'halt' | 'resume' | 'complete';
 
@@ -145,13 +147,11 @@ export type TestFlightBuildAction =
   | 'addBuildToGroup'
   | 'removeBuildFromGroup'
   | 'submitBetaReview'
-  | 'declareEncryption'
-  | 'addTester'
-  | 'removeTester';
+  | 'declareEncryption';
 
 // ── Snapshot JSON (sync.md §4) ─────────────────────────────────────────────────────────────────────────────
 
-export const SNAPSHOT_SCHEMA = 1 as const;
+export const SNAPSHOT_SCHEMA = 2 as const;
 export type SnapshotSchema = typeof SNAPSHOT_SCHEMA;
 
 export interface AppleSnapshotState {
@@ -181,6 +181,69 @@ export interface StoreSnapshot {
   stage: { apple?: AppleStage; google?: PlayReleaseStage };
   apple?: AppleSnapshotState;
   google?: GoogleSnapshotState;
+  /**
+   * One row per channel (design v2-rework §3.1/§3.3). Optional: a row whose reclassify failed stays on an older
+   * schema without it (ADR-0012); every reader uses `snapshot.channels ?? []`.
+   */
+  channels?: ChannelRow[];
+}
+
+// ── Channel model (design v2-rework §3.1) ──────────────────────────────────────────────────────────────────
+
+export type ChannelState =
+  | 'available'
+  | 'in_review'
+  | 'waiting_for_review'
+  | 'rejected'
+  | 'rolling_out'
+  | 'halted'
+  | 'approved'
+  | 'processing'
+  | 'needs_action'
+  | 'empty';
+
+export type ChannelKind =
+  | 'production'
+  | 'testflight_internal'
+  | 'testflight_external'
+  | 'play_internal'
+  | 'play_closed'
+  | 'play_open';
+
+export interface ChannelSlot {
+  /** Apple: version string; Play: release name */
+  version: string | null;
+  /** Apple: build number; Play: max versionCode */
+  build: string | null;
+  state: Exclude<ChannelState, 'empty'>;
+  rawState: string;
+  rollout?: SnapshotRollout;
+  hint?: string;
+  since?: string | null;
+  /** a plain draft: shown gray as "Draft", not counted as attention (§3.3) */
+  quiet?: true;
+  refs: SnapshotEntryRefs;
+}
+
+export interface ChannelRow {
+  /** 'apple:production' | 'apple:group:<groupId>' | 'google:track:<track>' */
+  key: string;
+  store: Store;
+  kind: ChannelKind;
+  /** 'Production' | group name | 'Internal testing' | 'Closed testing · <track>' | 'Open testing' */
+  name: string;
+  /** next.state when next is rolling_out or halted; else current.state; 'empty' when current is null */
+  state: ChannelState;
+  /** what (most) users/testers of the channel get now */
+  current: ChannelSlot | null;
+  /** a newer item on its way (rolling out, halted, in review, rejected, approved, …) */
+  next: ChannelSlot | null;
+  groupId?: string;
+  track?: string;
+  /** testflight_external with the link enabled */
+  publicLink?: string | null;
+  /** TestFlight group with hasAccessToAllBuilds */
+  allBuilds?: boolean;
 }
 
 // ── JSON column types (db-schema.md §2) ────────────────────────────────────────────────────────────────────
@@ -192,6 +255,11 @@ export interface AccountHealth {
   rateLimit?: { limit: number; remaining: number; at: number };
   /** Apple */
   deferredUntil?: number;
+  /**
+   * Store-user management access (design v2-rework §4.2, ADR-0027): written only through patchAccountHealth by the
+   * account path and the store-user reads; never affects sync health. Absent = not checked.
+   */
+  usersAccess?: { status: 'ok' | 'forbidden'; at: number };
 }
 
 export interface SnapshotError extends StoreErrorJson {
@@ -229,10 +297,23 @@ export type AuditAction =
   | 'apple.release.item_remove'
   | 'apple.release.release'
   | 'apple.release.phased_set'
+  | 'apple.release.send'
+  | 'apple.tf.public_link_set'
+  | 'apple.build.expire'
+  | 'apple.user.invite'
+  | 'apple.user.update'
+  | 'apple.user.remove'
+  | 'apple.user.invitation_cancel'
   | 'apple.stats.setup'
   | 'google.track.promote'
   | 'google.release.submit'
   | 'google.release.rollout'
+  | 'google.user.invite'
+  | 'google.user.update'
+  | 'google.user.remove'
+  | 'google.grant.set'
+  | 'google.link.set'
+  | 'account.developer_id_set'
   | 'mock.advance_review'
   | 'backup.download'
   | 'backup.upload'

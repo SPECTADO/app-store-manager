@@ -6,6 +6,7 @@ import {
   candidateVersionCodes,
   defaultReleaseCandidate,
   playCandidates,
+  playSendEligibility,
   promoteTargets,
 } from './play-candidates';
 
@@ -84,5 +85,41 @@ describe('allowedPromote §5.4', () => {
 
   it('promote targets are the testing tracks only', () => {
     expect(promoteTargets([...tracks, aTrack({ track: 'internal' }), aTrack({ track: 'wear:beta' })])).toEqual(['beta', 'alpha', 'internal']);
+  });
+});
+
+describe('apks and type', () => {
+  it('a code only in apks is an apk; a code in both lists is a bundle; others default to bundle', () => {
+    const list = playCandidates({ tracks: [], bundles: [{ versionCode: '5', sha256: 'b' }], apks: [{ versionCode: '5', sha256: 'x' }, { versionCode: '4', sha256: 'a' }] });
+    expect(list.map((c) => [c.versionCode, c.type, c.sha256])).toEqual([['5', 'bundle', 'b'], ['4', 'apk', 'a']]);
+    expect(playCandidates({ tracks, bundles }).every((c) => c.type === 'bundle')).toBe(true);
+  });
+  it('candidateVersionCodes includes the apks', () => {
+    expect(candidateVersionCodes({ tracks: [], bundles: [], apks: [{ versionCode: '7', sha256: 'a' }] })).toEqual(['7']);
+  });
+});
+
+describe('playSendEligibility', () => {
+  const cand = (vc: string) => ({ ...playCandidates({ tracks: [], bundles: [{ versionCode: vc, sha256: 's' }] })[0]! });
+  const prod = [
+    aRelease({ versionCodes: ['320', '321'], status: 'completed' }),
+    aRelease({ versionCodes: ['330'], status: 'inProgress', userFraction: 0.2 }),
+    aRelease({ versionCodes: ['325'], status: 'halted', userFraction: 0.1 }),
+    aRelease({ versionCodes: ['340'], status: 'draft' }),
+  ];
+  it('is eligible when newer than the live code and not rolling out', () => {
+    expect(playSendEligibility(cand('322'), prod)).toBeNull();
+    expect(playSendEligibility(cand('340'), prod)).toBeNull();
+    expect(playSendEligibility(cand('1'), [])).toBeNull();
+  });
+  it('not_newer_than_live compares numerically against completed releases only', () => {
+    expect(playSendEligibility(cand('321'), prod)?.reason).toBe('not_newer_than_live');
+    expect(playSendEligibility(cand('9'), prod)?.reason).toBe('not_newer_than_live');
+    expect(playSendEligibility(cand('1000'), [aRelease({ versionCodes: ['999'], status: 'completed' })])).toBeNull();
+  });
+  it('already_rolling_out for inProgress and halted releases', () => {
+    expect(playSendEligibility(cand('330'), prod)?.reason).toBe('already_rolling_out');
+    expect(playSendEligibility(cand('325'), prod)?.reason).toBe('already_rolling_out');
+    expect(playSendEligibility(cand('330'), prod)?.text).toContain('330');
   });
 });

@@ -198,7 +198,9 @@ describe('runStats', () => {
   });
 
   it('a catch-up that defers again arms its retry with its own cutoff (never the whole fleet)', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    // Date is faked too: the armed retry runs with the default clock (Date.now), which must sit on the fake
+    // clock's timeline, not on the real date (the test was otherwise date-dependent)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: clock.now() });
     const a = addAccount('apple');
     addApp(a, 'a1');
     addApp(a, 'a2');
@@ -219,7 +221,8 @@ describe('runStats', () => {
     expect(await runStats({ now: clock.now, trigger: 'catchup', attemptedBefore: s0 })).toMatchObject({ deferred: 2, skipped: 1 });
     expect(probe.order).toEqual([]);
 
-    // the retry it armed fires (real time: budget fine by then): only the still-deferred apps, not the Google app
+    // the retry it armed fires (budget fine by then): only the still-deferred apps, not the Google app
+    vi.setSystemTime(clock.now());
     await vi.advanceTimersByTimeAsync(2 * 3_600_000);
     expect(runtime().stats.cycle).not.toBeNull();
     await runtime().stats.cycle;

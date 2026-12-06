@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { runtime } from '@/lib/runtime';
 import { FIXTURE_IDS, seedFixture } from './fixture';
-import { createMockWorld, injectFault, mockWorld, nextId, recordCall, throwFault } from './world';
+import { createMockWorld, injectFault, mockWorld, nextId, recordCall, setMockUserManagement, throwFault } from './world';
 
 describe('mock world (store-adapter.md §5)', () => {
   it('is built from the seed on first use and lives on the runtime object', () => {
@@ -46,5 +46,15 @@ describe('mock world (store-adapter.md §5)', () => {
       expect.objectContaining({ kind: 'transient', code: 'UNAVAILABLE', progress: { step: 1 } }),
     );
     expect(() => throwFault(w, 'google', 'readAppState')).not.toThrow();
+  });
+
+  it('setMockUserManagement flips the user-management flag of one store only', () => {
+    const w = createMockWorld(seedFixture(), { clock: () => 0 });
+    expect([w.appleTeam.canManageUsers, w.playDeveloper.canManageUsers]).toEqual([true, true]);
+    setMockUserManagement(w, 'apple', false);
+    expect([w.appleTeam.canManageUsers, w.playDeveloper.canManageUsers]).toEqual([false, true]);
+    setMockUserManagement(w, 'google', false);
+    setMockUserManagement(w, 'apple', true);
+    expect([w.appleTeam.canManageUsers, w.playDeveloper.canManageUsers]).toEqual([true, false]);
   });
 });

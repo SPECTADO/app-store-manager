@@ -1,6 +1,6 @@
 import type { SnapshotRow } from '@/db/schema';
 import type { StatsView } from './stats/present';
-import type { AccountHealth, Bucket, PlayReleaseStage, SnapshotEntry, Store, StoreSnapshot } from './types';
+import type { AccountHealth, Bucket, ChannelRow, PlayReleaseStage, SnapshotEntry, Store, StoreSnapshot } from './types';
 
 /**
  * Dashboard aggregation (domain-model.md §2) and the entry helpers the classifiers share. Pure: time is a parameter.
@@ -94,13 +94,8 @@ export interface DashboardCell {
   store: Store;
   storeAppId: string;
   name: string;
-  /** current + rolling_out */
-  live: SnapshotEntry[];
-  publicTesting: SnapshotEntry | null;
-  privateTesting: SnapshotEntry | null;
-  /** distinct private channels (TestFlight internal groups / Play internal + closed tracks) */
-  privateChannelCount: number;
-  pendingReview: SnapshotEntry[];
+  /** one row per channel (design v2-rework §3.3): `snapshot.channels ?? []` */
+  channels: ChannelRow[];
   needsAction: SnapshotEntry[];
   rejected: SnapshotEntry[];
   attention: number;
@@ -123,39 +118,17 @@ export interface DashboardRow {
   iconUrl: string | null;
 }
 
-/** Newest first: higher build number, then later `since`. */
-function newestFirst(a: SnapshotEntry, b: SnapshotEntry): number {
-  return compareBuildNumbers(b.build, a.build) || (b.since ?? '').localeCompare(a.since ?? '');
-}
-
-function channelsOf(entries: readonly SnapshotEntry[]): Set<string> {
-  return new Set(
-    entries.flatMap((e) =>
-      (e.channel ?? '')
-        .split(',')
-        .map((c) => c.trim())
-        .filter(Boolean),
-    ),
-  );
-}
-
 export function dashboardCell(app: DashboardAppInput, now: number): DashboardCell {
   const data = app.snapshot?.data ?? null;
   const entries = data?.entries ?? [];
   const of = (bucket: Bucket) => entries.filter((e) => e.bucket === bucket);
-  const live = of('live').sort((a, b) => (a.liveRole === 'current' ? -1 : 0) - (b.liveRole === 'current' ? -1 : 0));
-  const privateEntries = of('private_testing').sort(newestFirst);
   const needsAction = of('needs_action');
   const rejected = of('rejected');
   return {
     store: app.store,
     storeAppId: app.storeAppId,
     name: app.name,
-    live,
-    publicTesting: of('public_testing').sort(newestFirst)[0] ?? null,
-    privateTesting: privateEntries[0] ?? null,
-    privateChannelCount: channelsOf(privateEntries).size,
-    pendingReview: of('pending_review'),
+    channels: data?.channels ?? [],
     needsAction,
     rejected,
     attention: needsAction.length + rejected.length,

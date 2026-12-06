@@ -1,9 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { appStats, products, storeAccounts, storeApps } from '@/db/schema';
+import { appStats, products, snapshots, storeAccounts, storeApps } from '@/db/schema';
 import { accountSecretAad, encryptSecret } from '@/lib/crypto/secretbox';
 import type { AppDb } from '@/lib/db';
-import { BUCKETS } from '@/lib/domain/types';
-import type { Bucket, Store } from '@/lib/domain/types';
+import type { Store } from '@/lib/domain/types';
 import { mockCredentials } from '@/lib/stores/mock/credentials';
 import { FIXTURE_IDS } from '@/lib/stores/mock/fixture';
 import { createMockWorld } from '@/lib/stores/mock/world';
@@ -72,19 +71,16 @@ describe('getDashboard with the seeded mock data', () => {
     const rows = getDashboard(Date.now());
     expect(rows).toHaveLength(5);
 
-    const seen = new Set<Bucket>();
+    const seen = new Set<string>();
     for (const row of rows) {
       for (const cell of [row.apple, row.google]) {
         if (!cell) continue;
-        if (cell.live.length) seen.add('live');
-        if (cell.publicTesting) seen.add('public_testing');
-        if (cell.privateTesting) seen.add('private_testing');
-        if (cell.pendingReview.length) seen.add('pending_review');
+        for (const c of cell.channels) seen.add(c.state);
         if (cell.needsAction.length) seen.add('needs_action');
         if (cell.rejected.length) seen.add('rejected');
       }
     }
-    expect([...seen].sort()).toEqual([...BUCKETS].sort());
+    expect([...seen]).toEqual(expect.arrayContaining(['available', 'in_review', 'needs_action', 'rejected', 'rolling_out']));
 
     // attention desc, then name
     const attention = rows.map((r) => r.attention);
@@ -126,6 +122,41 @@ describe('getProductView', () => {
     expect(JSON.stringify(view)).not.toContain('"v1:');
     expect(getProductView('nope')).toBeNull();
     expect(hasAnyProduct()).toBe(true);
+  });
+});
+
+describe('channel rows from snapshots only', () => {
+  it('carries snapshot.channels to the dashboard cell and the product view after a sync', async () => {
+    const accounts = { apple: account('apple').id, google: account('google').id };
+    const l = link('Tickets', FIXTURE_IDS.apple.tickets, FIXTURE_IDS.google.tickets, accounts);
+    for (const a of [l.apple, l.google]) if (a) await refreshApp(a.id, 'schedule');
+    const cell = getDashboard(Date.now())[0];
+    expect(cell?.apple?.channels.length).toBeGreaterThan(0);
+    expect(cell?.apple?.channels[0]?.key).toBe('apple:production');
+    expect(cell?.google?.channels.length).toBeGreaterThan(0);
+    expect(getProductView(l.product.id)?.apple?.snapshot?.data?.channels?.length).toBe(cell?.apple?.channels.length);
+  });
+
+  it('reads a schema-1 error row without channels as an empty list', () => {
+    const accounts = { apple: account('apple').id, google: account('google').id };
+    const l = link('Old', FIXTURE_IDS.apple.kiosk, null, accounts);
+    const at = new Date();
+    database
+      .insert(snapshots)
+      .values({
+        storeAppId: l.apple!.id,
+        status: 'error',
+        schemaVersion: 1,
+        data: { schema: 1, store: 'apple', storeAppId: l.apple!.id, appRef: '1', fetchedAt: at.toISOString(), durationMs: 1, entries: [], stage: {} },
+        dataFetchedAt: at,
+        attemptedAt: at,
+        error: { message: 'boom', details: [] },
+      } as never)
+      .run();
+    const cell = getDashboard(Date.now())[0]?.apple;
+    expect(cell?.channels).toEqual([]);
+    expect(cell?.snapshot?.status).toBe('error');
+    expect(getProductView(l.product.id)?.apple?.snapshot?.data?.channels ?? []).toEqual([]);
   });
 });
 

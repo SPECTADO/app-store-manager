@@ -28,7 +28,7 @@ export interface PlayClientOptions {
 }
 
 export interface PlayRequest {
-  method: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   /** relative to PLAY_BASE_URL, path params already encoded with seg() */
   path: string;
   /** for logs: e.g. 'applications/{pkg}/edits/{editId}/tracks/{track}' */

@@ -29,4 +29,11 @@ describe('AppShell', () => {
     expect(render(adminActor, 'live')).toContain('/admin/users');
     expect(render(memberActor, 'live')).not.toContain('/admin/users');
   });
+  it('labels the admin links Store users and Tool users', () => {
+    const items = navItemsFor('admin');
+    expect(items).toContainEqual({ href: '/admin/store-users', label: 'Store users' });
+    expect(items).toContainEqual({ href: '/admin/users', label: 'Tool users' });
+    expect(items.map((i) => i.label)).not.toContain('Users');
+    expect(navItemsFor('member').map((i) => i.href)).not.toContain('/admin/store-users');
+  });
 });

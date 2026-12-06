@@ -16,7 +16,7 @@ import { googleContract } from './google.contract';
  *   { "serviceAccountPath": "<path to the service-account JSON, relative to the repo root>",
  *     "testPackage": "com.example.app", "scratchTrack": "<throwaway closed track, optional>",
  *     "gcsBucketId": "<pubsite_prod_rev_…, optional: enables the usage-stats cases>" }
- * Read-only by default; the mutation case also needs LIVE_MUTATIONS=1 and scratchTrack. Never touches production.
+ * Read-only by default (LIVE_USERS=1 + developerId + inviteEmail enable the developer-user round trip); the mutation case also needs LIVE_MUTATIONS=1 and scratchTrack. Never touches production.
  * LIVE_RECORD=1 writes redacted response bodies to src/lib/stores/__fixtures__/live/ for fake-fetch fixtures.
  */
 
@@ -33,6 +33,10 @@ const localSchema = z.object({
     .refine((t) => !/(^|:)production$/.test(t), 'scratchTrack must never be a production track')
     .optional(),
   /** usage stats: the Play statistics bucket ('pubsite_prod_rev_<digits>'); the stats cases skip without it */
+  /** the Play Developer ID (digits in the Play Console URL); enables the developer-user cases */
+  developerId: z.string().regex(/^\d+$/).optional(),
+  /** a throwaway address for the create user → grants → delete user round trip (needs LIVE_USERS=1) */
+  inviteEmail: z.string().email().optional(),
   gcsBucketId: z
     .string()
     .regex(/^pubsite_prod_rev_\d+$/, 'gcsBucketId must look like pubsite_prod_rev_<digits>')
@@ -45,6 +49,8 @@ interface LiveConfig {
   testPackage: string;
   scratchTrack?: string;
   gcsBucketId?: string;
+  developerId?: string;
+  inviteEmail?: string;
 }
 
 function loadConfig(): LiveConfig | null {
@@ -57,6 +63,8 @@ function loadConfig(): LiveConfig | null {
     testPackage: local.testPackage,
     scratchTrack: local.scratchTrack,
     gcsBucketId: local.gcsBucketId,
+    developerId: local.developerId,
+    inviteEmail: local.inviteEmail,
   };
 }
 
@@ -141,6 +149,9 @@ describe.skipIf(!config)('LIVE Google Play (./.local-credentials/google.json)', 
       packageName: config.testPackage,
       scratchTrack: config.scratchTrack,
       mutations: process.env.LIVE_MUTATIONS === '1' && config.scratchTrack !== undefined,
+      developerId: config.developerId,
+      inviteEmail: config.inviteEmail,
+      users: process.env.LIVE_USERS === '1' && config.inviteEmail !== undefined && config.developerId !== undefined,
       stats: config.gcsBucketId ? { bucket: config.gcsBucketId, now: Date.now } : undefined,
     };
   });

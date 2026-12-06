@@ -37,3 +37,12 @@ or halted release, and whether a track PUT replaces or merges, are UNCONFIRMED u
 
 - **PATCH tracks** — merges unpredictably with existing releases; never used.
 - **CANCEL_IN_REVIEW_AND_SUBMIT** — would silently withdraw a review; forbidden by a grep guard.
+
+## Amendment 2026-12-06 (v2 rework, decided by Ladislav Soukup)
+
+The typed package-name token is required **only when the fresh plan supersedes at least one release** (a halted or
+in-progress rollout, a draft, a rejected release, or the live release being retired). A send that supersedes
+nothing is a plain confirm (C1). The dry-run (`sent`, `superseded`) is always shown in the dialog and
+`expectSuperseded` stays mandatory, so a mismatch is still a `state_conflict` before any write. Every commit still
+uses `ERROR_IF_IN_REVIEW`. The new store-user calls and `listBuilds` take no edit lock; this ADR does not apply to
+them. Tester writes do not exist (ADR-0025).

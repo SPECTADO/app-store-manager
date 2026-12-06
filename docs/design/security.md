@@ -141,7 +141,8 @@ acceptable for an internal tool; revisit with nonce support), `X-Content-Type-Op
 Fonts are self-hosted (`next/font/local` or system stack); no third-party origins are loaded.
 
 ## 10. Store-side least privilege (README content)
-Apple: team key with role **App Manager** (submit, TestFlight, metadata); whether the release request and phased
+**v2 note:** store-user management is the one feature that needs more, see §16; the text below is the baseline for everything else.
+Apple: team key with role **App Manager** (submit, TestFlight, metadata, build expiry); whether the release request and phased
 PATCH work under that role is UNCONFIRMED and checked by the live run. Google: service account invited per app
 with "View app information", "Release apps to testing tracks", "Release to production…" (only for accounts that
 should ship production) and "Manage testing tracks and edit tester lists" (tester groups); the minimum for a
@@ -207,3 +208,69 @@ each download is capped at 2 MiB.
   checked on the server. Uploads are capped at 512 MB; `experimental.proxyClientMaxBodySize` is 520 MB for that
   route's sake (it applies to every request the proxy sees; server actions keep their own 1 MB limit).
 - S3 errors shown to admins carry the S3 code and message only. URLs, signatures and headers are never logged.
+
+## 16. v2 rework: store-account users, key escalation, audit visibility (2026-12-06; ADR-0025, ADR-0027)
+**Role matrix.** Production, channels, testers and public links, and the builds list are member capabilities.
+**Admin only:** expire builds (`requireAdmin` in the action, `assertAdmin(actor)` in the service), every
+store-user read and write (`requireAdmin`, and `runAccountAction` refuses a non-admin actor and audits the
+refusal), set or clear the Developer ID (`assertAdmin` is the first line of `setDeveloperId`), and set or clear a
+stored Play join link (members see and copy it). A member who reaches an admin action is redirected; the service
+refuses again.
+
+**Key requirement (store users).** Managing store-account users needs more privilege than anything else, and
+the escalation is opt-in: an account with a weaker key keeps working for production, channels, testers, builds and
+the dashboard.
+| Store | Needed for store users only | Everything else keeps working with |
+|---|---|---|
+| Apple | a **team** key with the **Admin** role | App Manager (expiry: Account Holder, Admin or App Manager) |
+| Google | the service account has the account permission Admin (all permissions), `CAN_MANAGE_PERMISSIONS_GLOBAL`, plus the Developer ID stored on the account | per-app release and tester permissions |
+It must be a **team** key, not an individual key. The tool cannot read which team user owns an individual key, so
+it cannot guard against removing or demoting that user; an individual key stops working when its user is removed
+or loses the role. The remove and role-change dialogs carry the line "If the API key is an individual key of this
+user, the tool loses access", and the setup hint says it too. The hint title for Apple is:
+**Store-account users need a team key with the Admin role** (`STORE_USER_SETUP.apple`). For Google the title is "The service account
+cannot manage users" (Play Console, Users and permissions, the service account, Account permissions, Admin; changes
+can take up to 48 hours) and a missing Developer ID shows "Enter the Developer ID" (the number after `/developers/`
+in any Play Console URL).
+
+**A 403 is a hint, not an error.** `getStoreUsers` maps a `permission` StoreError and a missing Developer ID to
+`state: 'setup'`, rendered with `SetupHint`, and records `health.usersAccess` (`ok` or `forbidden`, with the time).
+A `permission` error on a mutation returns an `ActionResult` of kind `permission` with the same text; the audit
+row is `error / permission`. `usersAccess` is shown as a neutral "User management: ready, needs setup, not
+checked" line; it never affects sync health or `health.lastError`. It is written only through
+`patchAccountHealth` and cleared when the secret is replaced. The secret stays write-only (ADR-0003); no
+`decryptSecret` caller changed. The self-lockout guard compares against `account.keyIdentity` (a public column).
+
+**Self-lockout rules (pure, in `domain/store-users.ts`, re-checked in `runAccountAction` against a fresh list).**
+- Apple: the Account Holder cannot be changed or removed (`appleUserRefusal`); it always keeps admin rights, so no
+  last-Admin guard is needed. Roles must be non-empty and assignable; limited app access is allowed only for
+  APP_MANAGER, DEVELOPER, MARKETING, SALES and CUSTOMER_SUPPORT, without provisioning, and not with an empty list.
+- Google: a `partial` user (always the owner) cannot be managed through the API. The service account itself cannot
+  be removed, cannot lose `CAN_MANAGE_PERMISSIONS_GLOBAL`, and none of its per-app grants can be created, changed
+  or deleted from the tool ("This would lock the tool out"). The guard is skipped only when the service account is
+  not in the user list.
+- Remove is C2 (type the user's email, compared against the fresh list); role changes and cancelling an
+  invitation are C1 with a before/after.
+
+**Build expiry.** Irreversible, admin-only, and the guards fail closed: two independent sources (the builds
+inventory and `protectedBuilds` from a fresh release context), App Store review and Beta App Review both block, a
+build in a group needs a per-build in-use confirmation, and the typed token `expire <N>` is checked by zod. No
+code path deletes a build or sends `expired: false` (grep guards).
+
+**Audit visibility.** The audit page is open to members, and store-user rows hold emails in `target` and roles in
+params. `queryAudit(filter, viewer)` and `auditFilterOptions(viewer)` therefore exclude, for a non-admin viewer,
+every row whose action starts with one of `ADMIN_ONLY_AUDIT_PREFIXES` (`apple.user.`, `google.user.`,
+`google.grant.`), in SQL: from the list, the counts, the pagination and the filter options; a hand-typed `action`
+filter for them returns nothing. Admins see them. Tester rows (`apple.tf.tester_*`) stay visible to members:
+testers are a member capability.
+
+**Personal data.** Emails (testers, store users, invitations) are written only into the audit `target`, never
+into `params`, `progress` or logs; Apple users are addressed by `userId`. No `AUDIT_PARAM_KEYS` entry matches
+`/email|username|firstName|lastName/i` (a test and a grep guard). Google user emails are path parameters and the
+HTTP log uses the path template, so they never reach a log line. Release notes, What's New and the stored join
+link URL (an internal-test link carries a join token) are not params. Store-user pages are `force-dynamic`,
+admin-only, and never cached or snapshotted.
+
+**New audit actions.** `apple.release.send`, `apple.tf.public_link_set`, `apple.build.expire` (one row per build),
+`apple.user.{invite,update,remove,invitation_cancel}`, `google.user.{invite,update,remove}`, `google.grant.set`,
+`google.link.set`, `account.developer_id_set`; `apple.tf.build_add` gains `steps` and `betaReview`.

@@ -1,0 +1,107 @@
+{
+  "data": [
+    {
+      "type": "users",
+      "id": "u-1",
+      "attributes": {
+        "username": "owner@acme.example",
+        "firstName": "Olga",
+        "lastName": "Owner",
+        "roles": [
+          "ADMIN"
+        ],
+        "allAppsVisible": true,
+        "provisioningAllowed": true
+      },
+      "relationships": {
+        "visibleApps": {
+          "data": []
+        }
+      }
+    },
+    {
+      "type": "users",
+      "id": "u-2",
+      "attributes": {
+        "username": "dave@acme.example",
+        "firstName": "Dave",
+        "lastName": "Tester",
+        "roles": [
+          "DEVELOPER",
+          "APP_MANAGER"
+        ],
+        "allAppsVisible": false,
+        "provisioningAllowed": false
+      },
+      "relationships": {
+        "visibleApps": {
+          "data": [
+            {
+              "type": "apps",
+              "id": "1000000001"
+            },
+            {
+              "type": "apps",
+              "id": "1000000002"
+            }
+          ],
+          "meta": {
+            "paging": {
+              "total": 2,
+              "limit": 50
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "users",
+      "id": "u-3",
+      "attributes": {
+        "username": "big@acme.example",
+        "firstName": "Bea",
+        "lastName": "Big",
+        "roles": [
+          "MARKETING"
+        ],
+        "allAppsVisible": false,
+        "provisioningAllowed": false
+      },
+      "relationships": {
+        "visibleApps": {
+          "data": [
+            {
+              "type": "apps",
+              "id": "1000000001"
+            }
+          ],
+          "meta": {
+            "paging": {
+              "total": 120,
+              "limit": 50
+            }
+          }
+        }
+      }
+    }
+  ],
+  "included": [
+    {
+      "type": "apps",
+      "id": "1000000001",
+      "attributes": {
+        "name": "Acme Tickets"
+      }
+    },
+    {
+      "type": "apps",
+      "id": "1000000002",
+      "attributes": {
+        "name": "Acme Scanner"
+      }
+    }
+  ],
+  "links": {
+    "self": "https://api.appstoreconnect.apple.com/v1/users?limit=200"
+  }
+}

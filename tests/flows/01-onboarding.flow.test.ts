@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { idleResult } from '@/lib/actions/result';
 import { sessionCookieName } from '@/lib/auth/session';
 import { bootstrapAdmin } from '@/lib/auth/bootstrap';
-import type { Bucket } from '@/lib/domain/types';
+import type { DashboardCell } from '@/lib/domain/dashboard';
+import type { ChannelState } from '@/lib/domain/types';
 import { getDashboard } from '@/lib/services/queries';
 import { mockAppleCredentials, mockGoogleCredentials } from '@/lib/stores/mock/credentials';
 import { FIXTURE_IDS } from '@/lib/stores/mock/fixture';
@@ -120,24 +121,27 @@ describe('flow 1: onboarding to a populated dashboard', () => {
     expect(cells).toHaveLength(9);
     expect(cells.every((c) => c.freshness.kind === 'fresh')).toBe(true);
 
-    const seen = new Set<Bucket>();
-    for (const c of cells) {
-      if (c.live.length) seen.add('live');
-      if (c.publicTesting) seen.add('public_testing');
-      if (c.privateTesting) seen.add('private_testing');
-      if (c.pendingReview.length) seen.add('pending_review');
-      if (c.needsAction.length) seen.add('needs_action');
-      if (c.rejected.length) seen.add('rejected');
-    }
-    expect([...seen].sort()).toEqual(['live', 'needs_action', 'pending_review', 'private_testing', 'public_testing', 'rejected']);
+    // the channel rows carry every state of the vocabulary the seed produces (design v2-rework §3.3)
+    const seen = new Set<ChannelState>();
+    for (const c of cells) for (const ch of c.channels) seen.add(ch.state);
+    expect([...seen].sort()).toEqual(['available', 'empty', 'halted', 'in_review', 'rejected', 'rolling_out'].sort());
+    // attention buckets still come from the entries
+    expect(cells.some((c) => c.needsAction.length > 0)).toBe(true);
+    expect(cells.some((c) => c.rejected.length > 0)).toBe(true);
 
     const ticketsRow = rows.find((r) => r.name === 'Tickets');
-    expect(ticketsRow?.google?.publicTesting?.build).toBe('331');
-    expect(ticketsRow?.google?.live.map((e) => [e.build, e.liveRole])).toEqual([
-      ['320', 'current'],
-      ['330', 'rolling_out'],
-    ]);
-    expect(ticketsRow?.apple?.publicTesting?.build).toBe('415');
+    const channel = (cell: DashboardCell | null | undefined, key: string) => cell?.channels.find((c) => c.key === key);
+    // Play: production rolls 330 out over the live 320; the open track and the internal track are live
+    expect(channel(ticketsRow?.google, 'google:track:production')).toMatchObject({
+      state: 'rolling_out',
+      current: { build: '320', state: 'available' },
+      next: { build: '330', state: 'rolling_out' },
+    });
+    expect(channel(ticketsRow?.google, 'google:track:beta')).toMatchObject({ kind: 'play_open', state: 'available', current: { build: '331' } });
+    expect(channel(ticketsRow?.google, 'google:track:internal')?.current?.build).toBe('335');
+    // Apple: the public TestFlight group has build 415
+    expect(channel(ticketsRow?.apple, 'apple:group:bg-t-public')).toMatchObject({ kind: 'testflight_external', current: { build: '415' } });
+    expect(channel(ticketsRow?.apple, 'apple:production')).toMatchObject({ state: 'rolling_out', current: { build: '380' } });
 
     // every admin step is in the audit log, attributed to the bootstrap admin
     const rowsAudit = auditRows(flow.database);

@@ -1,4 +1,5 @@
 import type { AppleAppState, AppleBetaGroup, AppleBuild, AppleVersion } from '@/lib/stores/apple/types';
+import { PHASED_PREVIOUS_HINT, appleChannels } from './channels';
 import { finalizeEntries } from './dashboard';
 import { REJECTED_VERSION_STATES, REPLACED, RFD, deriveAppleStage, isoTime, rawVersionState, sortVersions, versionState } from './release-stage';
 import { SNAPSHOT_SCHEMA, type Bucket, type SnapshotEntry, type SnapshotEntryRefs, type StoreSnapshot } from './types';
@@ -25,7 +26,7 @@ interface VersionRow {
 }
 
 const REJECTED_HINT = 'Rejected: see Resolution Center in App Store Connect, then resolve in the release wizard';
-export const PHASED_PREVIOUS_HINT = 'Served to users not yet in the phased rollout';
+export { PHASED_PREVIOUS_HINT };
 
 /** Row of §3.1 for a non-live state (RFD / REPLACED are handled by §3.2). */
 export function appleVersionRow(state: string): VersionRow {
@@ -267,5 +268,6 @@ export function classifyApple(state: AppleAppState, ctx: ClassifyContext): Store
     entries: appleEntries(state),
     stage: { apple: { pending: stage.pending, rollout: stage.rollout } },
     apple: { versions: state.versions, builds: state.builds, groups: state.groups, rateLimit: state.rateLimit },
+    channels: appleChannels(state),
   };
 }

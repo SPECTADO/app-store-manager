@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { GuardError } from '@/lib/actions/result';
 import type { Actor } from '@/lib/domain/types';
-import { getPlayWizard, submitPlayRelease, updatePlayRollout } from '@/lib/services/google-release';
+import { getPlayWizard, sendPlayBuildToProduction, updatePlayRollout } from '@/lib/services/google-release';
 import { getDashboard } from '@/lib/services/queries';
 import { FIXTURE_IDS } from '@/lib/stores/mock/fixture';
 import { advanceReview } from '@/lib/stores/mock/transitions';
@@ -28,6 +28,11 @@ const production = (pkg: string) =>
     .find((t) => t.track === 'production')
     ?.releases.map((r) => [r.versionCodes.join(','), r.status, r.userFraction ?? null]);
 
+const productionRow = () =>
+  getDashboard(flow.clock.now())
+    .find((r) => r.name === 'Tickets')
+    ?.google?.channels.find((c) => c.key === 'google:track:production');
+
 describe('flow 6: Google release', () => {
   it('staged 10 % → in review → approved → 50 % → halt → hotfix supersede (C2) → approved → complete', async () => {
     const p = await linkProduct(admin, accounts, 'Tickets', { google: PKG.tickets });
@@ -36,7 +41,7 @@ describe('flow 6: Google release', () => {
 
     let wizard = await getPlayWizard(id);
     expect(wizard.stage).toBe('rolling_out');
-    await submitPlayRelease(member, id, {
+    await sendPlayBuildToProduction(member, id, {
       versionCode: '335',
       releaseName: '3.4.0',
       notes: 'New seat map',
@@ -46,7 +51,7 @@ describe('flow 6: Google release', () => {
       confirm: PKG.tickets,
     });
     expect((await getPlayWizard(id)).stage).toBe('in_review');
-    expect(getDashboard(flow.clock.now()).find((r) => r.name === 'Tickets')?.google?.pendingReview.map((e) => e.build)).toEqual(['335']);
+    expect(productionRow()).toMatchObject({ current: { build: '320' }, next: { build: '335', state: 'in_review' } });
 
     advanceReviews(flow, 2);
     expect((await getPlayWizard(id)).stage).toBe('rolling_out');
@@ -56,10 +61,10 @@ describe('flow 6: Google release', () => {
     expect(wizard).toMatchObject({ stage: 'halted', expectSuperseded: ['335'] });
     expect(wizard.dryRun.superseded.map((r) => r.description)).toEqual(['3.4.0 (335), halted at 50 %']);
 
-    // hotfix: the typed package name is required, then the halted release is superseded and 320 stays live
+    // hotfix: the halted release is superseded, so the typed package name is required, then the halted release is superseded and 320 stays live
     const hotfix = { versionCode: '336', releaseName: '3.4.1', mode: 'staged' as const, percent: 20, expectSuperseded: wizard.expectSuperseded };
-    await expect(submitPlayRelease(member, id, { ...hotfix, confirm: 'com.acme' })).rejects.toBeInstanceOf(GuardError);
-    await submitPlayRelease(member, id, { ...hotfix, confirm: PKG.tickets });
+    await expect(sendPlayBuildToProduction(member, id, { ...hotfix, confirm: 'com.acme' })).rejects.toBeInstanceOf(GuardError);
+    await sendPlayBuildToProduction(member, id, { ...hotfix, confirm: PKG.tickets });
     expect(production(PKG.tickets)).toEqual([
       ['320', 'completed', null],
       ['336', 'inProgress', 0.2],
@@ -71,7 +76,11 @@ describe('flow 6: Google release', () => {
     expect(await getPlayWizard(id)).toMatchObject({ stage: 'idle', allowed: ['startRelease'] });
 
     const cell = getDashboard(flow.clock.now()).find((r) => r.name === 'Tickets')?.google;
-    expect(cell?.live.map((e) => [e.build, e.liveRole])).toEqual([['336', 'current']]);
+    expect(cell?.channels.find((c) => c.key === 'google:track:production')).toMatchObject({
+      state: 'available',
+      current: { build: '336', state: 'available' },
+      next: null,
+    });
 
     expect(
       auditSince(flow.database, since).map((r) => [r.action, r.outcome, r.errorKind, (r.params as { op?: string }).op ?? null]),
@@ -95,12 +104,9 @@ describe('flow 6: Google release', () => {
     let wizard = await getPlayWizard(id);
     expect(wizard.stage).toBe('idle');
 
-    await submitPlayRelease(member, id, {
-      versionCode: '192',
-      mode: 'full',
-      expectSuperseded: wizard.expectSuperseded,
-      confirm: PKG.scanner,
-    });
+    // nothing is superseded on an idle track: no typed package name is needed any more (design §4.4)
+    expect(wizard.expectSuperseded).toEqual([]);
+    await sendPlayBuildToProduction(member, id, { versionCode: '192', mode: 'full', expectSuperseded: wizard.expectSuperseded });
     advanceReviews(flow, 2);
     wizard = await getPlayWizard(id);
     expect(wizard).toMatchObject({ stage: 'approved_unpublished', allowed: [], pending: { key: '192', lifecycle: 'APPROVED_NOT_PUBLISHED' } });

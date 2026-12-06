@@ -1,19 +1,32 @@
-import type { SnapshotEntry, Store } from '@/lib/domain/types';
+import type { ChannelRow, SnapshotEntry, Store } from '@/lib/domain/types';
+
+const productBase = (productId: string) => `/products/${encodeURIComponent(productId)}`;
 
 /**
- * Where an attention entry is resolved, from `entry.refs` (screens.md §3 dashboard). Apple: a build ref goes to
- * TestFlight, version / submission / phased refs go to the release wizard. Google: the production track goes to the
- * release wizard, testing tracks to the tracks screen. Falls back to the product overview.
+ * Where an attention entry is resolved, from `entry.refs` (design v2-rework §1.2). Apple: version / submission /
+ * phased refs go to the production view, a build ref to the channel list. Google: the production track goes to the
+ * production view, a testing track to its channel page. Falls back to the product overview.
  */
 export function entryHref(productId: string, store: Store, entry: Pick<SnapshotEntry, 'refs'>): string {
-  const base = `/products/${encodeURIComponent(productId)}`;
+  const base = productBase(productId);
   const { refs } = entry;
   if (store === 'apple') {
-    if (refs.versionId || refs.submissionId || refs.phasedId) return `${base}/release/apple`;
-    if (refs.buildId) return `${base}/apple#build-${encodeURIComponent(refs.buildId)}`;
+    if (refs.versionId || refs.submissionId || refs.phasedId) return `${base}/production/apple`;
+    if (refs.buildId) return `${base}/channels/apple#build-${encodeURIComponent(refs.buildId)}`;
     return base;
   }
-  if (refs.track === 'production') return `${base}/release/google`;
-  if (refs.track) return `${base}/google`;
+  if (refs.track === 'production') return `${base}/production/google`;
+  if (refs.track) return `${base}/channels/google/${encodeURIComponent(refs.track)}`;
   return base;
+}
+
+/**
+ * Link of a channel row (design v2-rework §1.2): production -> the production view, a TestFlight group or a Play
+ * track -> its channel page. A row without its group id / track falls back to the channel list.
+ */
+export function channelHref(productId: string, row: Pick<ChannelRow, 'store' | 'kind' | 'groupId' | 'track'>): string {
+  const base = productBase(productId);
+  if (row.kind === 'production') return `${base}/production/${row.store}`;
+  if (row.store === 'apple') return row.groupId ? `${base}/channels/apple/${encodeURIComponent(row.groupId)}` : `${base}/channels/apple`;
+  return row.track ? `${base}/channels/google/${encodeURIComponent(row.track)}` : `${base}/channels/google`;
 }

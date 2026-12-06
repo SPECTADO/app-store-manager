@@ -1,35 +1,7 @@
-import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
-import type { ReactNode } from 'react';
 import { EmptyState } from '@/components/ui/empty-state';
 import { FormMessage } from '@/components/ui/form-message';
 import type { ActionResult } from '@/lib/actions/result';
-
-/** Page frame shared by both release wizards: back link, title, and the wizard or an explanation. */
-export function ReleaseShell({
-  productId,
-  productName,
-  storeLabel,
-  children,
-}: {
-  productId: string;
-  productName: string;
-  storeLabel: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className="space-y-4">
-      <div className="space-y-1">
-        <Link href={`/products/${productId}`} className="inline-flex items-center gap-1 text-sm text-blue-700 hover:underline">
-          <ArrowLeft className="size-3.5" aria-hidden />
-          {productName}
-        </Link>
-        <h1 className="text-xl font-semibold">{storeLabel} release</h1>
-      </div>
-      {children}
-    </div>
-  );
-}
 
 export function NoAppLinked({ store, productId }: { store: string; productId: string }) {
   return (

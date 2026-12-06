@@ -1,7 +1,7 @@
 'use client';
 
 import { type ChangeEvent, useActionState, useState } from 'react';
-import { submitPlayReleaseAction } from '@/app/(app)/products/[productId]/release/google/actions';
+import { sendPlayBuildToProductionAction } from '@/app/(app)/products/[productId]/production/google/actions';
 import { BuildPicker } from '@/components/play/build-picker';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Field } from '@/components/ui/field';
@@ -20,7 +20,7 @@ const DEFAULT_PERCENT = '10';
  * retired releases. The server re-runs the planner and refuses when the supersede list changed.
  */
 export function PlayReleaseForm({ view }: { view: PlayWizardView }) {
-  const [result, dispatch] = useActionState(submitPlayReleaseAction, IDLE);
+  const [result, dispatch] = useActionState(sendPlayBuildToProductionAction, IDLE);
   const initial = view.candidates.find((c) => c.versionCode === view.defaultVersionCode);
   const [versionCode, setVersionCode] = useState(view.defaultVersionCode ?? '');
   const [manual, setManual] = useState('');
@@ -32,6 +32,9 @@ export function PlayReleaseForm({ view }: { view: PlayWizardView }) {
 
   const effective = versionCode || manual.trim();
   const candidate = view.candidates.find((c) => c.versionCode === effective);
+  const ineligible = candidate?.ineligible ?? null;
+  // The typed package name is needed only when the send replaces a release (ADR-0013); the server re-checks it.
+  const replaces = view.expectSuperseded.length > 0;
   const percentNumber = Number(percent);
   // An unedited prefill (the build's first-language notes) is not sent, so the build keeps its per-language notes
   // instead of having one language's text copied to every language.
@@ -66,7 +69,13 @@ export function PlayReleaseForm({ view }: { view: PlayWizardView }) {
         <legend className="text-sm font-semibold text-gray-900">1. Build</legend>
         <div onChange={onPickerChange}>
           <BuildPicker
-            options={view.candidates.map((c) => ({ versionCode: c.versionCode, label: `${c.label}: ${c.where}` }))}
+            options={view.candidates.map((c) => ({
+              versionCode: c.versionCode,
+              label: `${c.label}: ${c.where}`,
+              type: c.type,
+              disabledReason: c.ineligible,
+            }))}
+            allowManual={false}
             defaultValue={view.defaultVersionCode ?? ''}
             error={errors.versionCode}
           />
@@ -119,12 +128,14 @@ export function PlayReleaseForm({ view }: { view: PlayWizardView }) {
           action={dispatch}
           triggerLabel="4. Submit release"
           triggerVariant="primary"
-          triggerDisabled={!effective || !percentOk}
-          triggerTitle={!effective ? 'Choose a build first' : !percentOk ? 'Enter a percentage between 0.1 and 99.9' : undefined}
+          triggerDisabled={!effective || !percentOk || ineligible !== null}
+          triggerTitle={
+            !effective ? 'Choose a build first' : ineligible ? ineligible : !percentOk ? 'Enter a percentage between 0.1 and 99.9' : undefined
+          }
           title="Send the production release for review"
           confirmLabel="Submit release"
-          mode="c2"
-          token={view.packageName}
+          mode={replaces ? 'c2' : 'c1'}
+          token={replaces ? view.packageName : undefined}
           fields={{
             storeAppId: view.storeAppId,
             versionCode: effective,
@@ -137,7 +148,7 @@ export function PlayReleaseForm({ view }: { view: PlayWizardView }) {
         >
           <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1">
             <dt className="text-gray-500">Build</dt>
-            <dd>{candidate?.label ?? `versionCode ${effective}`}</dd>
+            <dd>{candidate ? `${candidate.type === 'apk' ? 'APK' : 'AAB'} · ${candidate.label}` : `versionCode ${effective}`}</dd>
             <dt className="text-gray-500">Release name</dt>
             <dd>{releaseName || '(from the build)'}</dd>
             <dt className="text-gray-500">Notes</dt>
@@ -145,6 +156,7 @@ export function PlayReleaseForm({ view }: { view: PlayWizardView }) {
             <dt className="text-gray-500">Rollout</dt>
             <dd>{mode === 'full' ? 'Full rollout (100 %)' : `Staged, ${percent} % of users`}</dd>
           </dl>
+          {view.dryRun.superseded.length === 0 ? <p className="text-gray-700">Replaces no pending release.</p> : null}
           {view.dryRun.superseded.map((r) => (
             <p key={r.key} className="font-medium text-amber-800">
               Replaces {r.description}

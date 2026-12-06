@@ -26,8 +26,8 @@ vi.mock('next/headers', () => ({
 }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 
-const { promoteToTrackAction } = await import('@/app/(app)/products/[productId]/google/actions');
-const { releaseAppleVersionAction } = await import('@/app/(app)/products/[productId]/release/apple/actions');
+const { promoteToTrackAction } = await import('@/app/(app)/products/[productId]/channels/google/actions');
+const { releaseAppleVersionAction } = await import('@/app/(app)/products/[productId]/production/apple/actions');
 
 let flow: Flow;
 let admin: Actor;

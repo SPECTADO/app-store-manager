@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { eq } from 'drizzle-orm';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { auditLog, backupTarget, products } from '@/db/schema';
 import { GuardError } from '@/lib/actions/result';
 import { db } from '@/lib/db';
@@ -243,7 +243,8 @@ describe('restore while other work runs (review fixes)', () => {
     const backup = await createBackup();
     const release = hold();
     const restoring = restoreBackup(admin, backup.bytes, { kind: 'upload', name: 'x' });
-    await new Promise((r) => setTimeout(r, 20));
+    // wait for the pause (validation first takes a variable time under load), not a fixed 20 ms
+    await vi.waitFor(() => expect(db().$client.pragma('query_only', { simple: true })).toBe(1));
     expect(() => db().insert(products).values({ name: 'During drain' }).run()).toThrow(/readonly/);
     await expect(uploadBackupNow(admin)).rejects.toThrow(/restore is running/);
     release();

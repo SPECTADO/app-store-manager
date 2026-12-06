@@ -29,6 +29,13 @@
       "when": 1792004194341,
       "tag": "0003_backup_target",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1796517335897,
+      "tag": "0004_v2_rework",
+      "breakpoints": true
     }
   ]
 }

@@ -2,6 +2,7 @@
 
 Status: built 2026-10-13 (v1, verified in mock mode; Apple read path validated live 2026-10-13, see §12; Google and all mutations pending).
 v1.1 usage stats built 2026-10-13 ([stats](docs/design/stats.md), ADR-0018, ADR-0019; verified in mock mode, live stats run pending, §12).
+v2 rework (six primary functions) built 2026-12-06 ([v2-rework](docs/design/v2-rework.md), ADR-0023…0027; §13).
 Backup and restore built 2026-10-14 ([backup](docs/design/backup.md), ADR-0022; verified against an S3 emulator, a real S3 bucket pending). Design of 2026-10-12. Inputs: `BRIEF.md`, ADR-0001…0010 (`docs/adr/`),
 `docs/research/*`. Synthesized from two design candidates: the domain-first candidate as the base, with the
 runtime seam, the post-action re-sync, the strict Play review policy, the partial-acceptance flow and the security
@@ -9,7 +10,8 @@ headers taken from the workflow-first candidate.
 Detail docs: [domain-model](docs/design/domain-model.md) · [db-schema](docs/design/db-schema.md) ·
 [store-adapter](docs/design/store-adapter.md) · [sync](docs/design/sync.md) · [screens](docs/design/screens.md) ·
 [security](docs/design/security.md) · [testing](docs/design/testing.md) · [work-breakdown](docs/design/work-breakdown.md) ·
-[stats](docs/design/stats.md) (usage stats, v1.1) · [backup](docs/design/backup.md) (backup and restore).
+[stats](docs/design/stats.md) (usage stats, v1.1) · [backup](docs/design/backup.md) (backup and restore) ·
+[v2-rework](docs/design/v2-rework.md) (the six functions; the change request the v2 code was built from).
 
 ## 1. Shape
 One Next.js 16.3 process (App Router, Turbopack, `proxy.ts`, async request APIs; pinned 16.3.8 per ADR-0007,
@@ -18,7 +20,7 @@ pages, server actions and a background sync, with one SQLite file (better-sqlite
 `/data` volume (ADR-0001, ADR-0002).
 The design starts from the stores:
 - Each store is one typed adapter interface with LIVE and MOCK implementations (ADR-0009).
-- A pure domain layer turns normalized store state into dashboard buckets, release stages and request plans.
+- A pure domain layer turns normalized store state into channel rows, release stages and request plans.
 - Services compose guards, adapters, audit and refresh.
 - Screens are thin views over snapshots, plus one server action per allowed domain action.
 
@@ -30,8 +32,9 @@ The design starts from the stores:
 | Store connections | StoreAccount, encrypted secret, adapter construction | `src/lib/stores/registry.ts`, `src/lib/crypto/secretbox.ts` |
 | Store adapters | AppleStore / GoogleStore, LIVE + MOCK, errors, http, edit lock, Play track planner | `src/lib/stores/**` |
 | Catalog | Product, StoreApp (AppleApp / GoogleApp) | `src/lib/services/products.ts`, `src/lib/services/accounts.ts` |
-| Store state | Snapshot, classification, release stages, Apple draft planner | `src/lib/domain/**` (pure), `src/lib/sync/**` |
-| Operations | TestFlight, Play tracks, releases (all mutations) | `src/lib/services/*.ts` |
+| Store state | Snapshot, classification, channel rows (`channels.ts`), release stages, Apple draft planner, build usage and expire guards, store-user rules | `src/lib/domain/**` (pure), `src/lib/sync/**` |
+| Operations | Production (Apple one-step send, Play send), channels (TestFlight groups, Play tracks), testers and public links, builds and bulk expire (all mutations) | `src/lib/services/{apple-release,google-release,testflight,play-tracks,play-links,builds}.ts` |
+| Store-account users | App Store Connect team users and invitations, Play developer-account users and grants; Developer ID; admin-only, account-level | `src/lib/services/store-users.ts`, `src/lib/domain/store-users.ts`, `src/lib/stores/{apple,google}/live/users.ts`, `src/app/(app)/admin/{store-users,accounts/[accountId]/users}/**` (ADR-0025, ADR-0027) |
 | Audit | AuditEntry (pending → ok/error), incl. the System actor of scheduled setup calls | `src/lib/audit/*` |
 | Backup | BackupTarget (one row: S3 settings, encrypted secret, last run), `.smbak` file, restore | `src/lib/backup/*`, `src/app/(app)/admin/backup/**` ([backup](docs/design/backup.md), ADR-0022) |
 | Usage stats | AppStats (one summary row per app), AppStatsDaily (per-date values), report cursor | `src/lib/domain/stats/*` (pure), `src/lib/sync/stats-{app,job}.ts`, `src/lib/services/stats.ts`, `src/lib/stores/{apple,google}/live/stats.ts`, `google/live/gcs.ts`, `src/lib/stores/download.ts` |
@@ -83,7 +86,8 @@ These are enforced by review, plus grep guards in `tests/guards.test.ts` (incl. 
 - Only `stores/registry.ts` reads `store_accounts.secretEnc` and calls `decryptSecret`. The one other caller is
   `backup/target.ts`, for the S3 secret of `backup_target` (ADR-0022). A grep guard pins both.
 - Pages read snapshots, not stores (ADR-0005). The exceptions are explicit on-demand reads, never cached:
-  tester lists, Play tester Google Groups, release-wizard context and the app list when linking (ADR-0015).
+  tester lists, Play tester Google Groups, production context, channel details, the builds inventory
+  (`listBuilds`), store-account user lists and the app list when linking (ADR-0015).
 - Every mutating store call goes through `runStoreAction`. That path is: fresh read, then the
   `allowedActions` guard (a refusal is audited as kind `guard`), then the audit row is written as `pending`,
   then the adapter call, then the audit row is finalized, then `refreshApp(…, 'action')` runs.
@@ -92,6 +96,19 @@ These are enforced by review, plus grep guards in `tests/guards.test.ts` (incl. 
   pending-first `withAudit('apple.stats.setup')` as `SYSTEM_ACTOR` (or the user of a manual refresh). Its guards
   replace `allowedActions`: no usable request exists, and no 403 was recorded for the current secret
   (`cursor.apple.setupBlocked`). There is no `refreshApp` afterwards; the stats row records the outcome.
+- **Two more mutation paths (ADR-0027), both defined in `services/common.ts`.** `runStoreBatch` is the
+  per-app path for bulk operations (one fresh read in `prepare`, then per item guard, one pending-first audit
+  row, run; the rest is skipped after an `auth`, `permission` or `rate_limited` error; one refresh at the end).
+  `runAccountAction` is the account-level path for store-user mutations: keyed on the store account, admin-only
+  (`assertAdmin`), pending-first, no `refreshApp` (store users are never snapshotted), and it writes
+  `health.usersAccess` through `patchAccountHealth`. Grep guards pin who may call what: `expireBuild(` outside
+  the stores only in `services/builds.ts` (with `runStoreBatch(`); the store-user mutation methods and
+  `runAccountAction(` only in `services/store-users.ts`; no code path deletes a build (`DELETE /v1/builds`) or
+  sends `expired: false`; Play testers stay read-only; no audit param key matches email, username or name.
+- **No build delete (ADR-0024).** Neither store can delete a build. Apple builds are expired, irreversibly, by an
+  admin-only bulk action whose guards fail closed; Play artifacts are list-only.
+- **Store-user audit rows are admin-only.** `queryAudit` and `auditFilterOptions` take the viewer and exclude
+  `ADMIN_ONLY_AUDIT_PREFIXES` (`apple.user.`, `google.user.`, `google.grant.`) for a non-admin in SQL.
 - Usage stats: `src/lib/domain/stats` is pure (no `Date.now()`); pages read `app_stats` only; the Cloud Storage
   scope is named only in `google/live/gcs.ts`; pre-signed URLs never reach logs, audit or `app_stats.error`.
 - Every Google commit uses `changesInReviewBehavior=ERROR_IF_IN_REVIEW`; there is no in-app cancel of a
@@ -103,12 +120,12 @@ croner tick (protect) → runAll()
   → per account (≤4 parallel, jitter) → per app sequentially → refreshApp(app,'schedule')
       → registry.<store>(account)                      # decrypt secret, cached token/JWT on runtime
       → store.readAppState(ref)
-           Apple: A versions · B builds+beta · C betaGroups           (3 GETs, parallel)
+           Apple: A versions · B builds (PROCESSING and VALID) + beta · C betaGroups   (3 GETs, parallel)
            Google: [account lock] insert edit · GET tracks · DELETE edit [unlock] · releases.list per track (T)
-      → classify<Store>(state, prev) → StoreSnapshot {entries, stage, normalized state}
+      → classify<Store>(state, prev) → StoreSnapshot {entries, channels, stage, normalized state}   (SNAPSHOT_SCHEMA 2)
       → upsert snapshots (ok) + account.health      | on StoreError: snapshot status=error, data kept
   auth error → rest of the account skipped · permission → only that app fails · Apple 429 → account deferred
-Dashboard/product pages → SELECT snapshots → domain/dashboard.ts aggregation → render
+Dashboard/product pages → SELECT snapshots → domain/dashboard.ts aggregation (one row per channel) → render
 ```
 An action that finishes while a sync of the same app is in flight marks the app dirty; one more sync runs after
 the in-flight read, so the post-action snapshot never shows pre-mutation state. Details, budgets, failure
@@ -150,11 +167,12 @@ Restore   POST /admin/backup/restore (multipart, Origin check) | restoreFromS3Ac
 ```
 
 ## 6. Data flow: release actions
-Google production release (start or hotfix):
+Google production release (start or hotfix; v2 route `/products/<id>/production/google`):
 ```
-wizard: getReleaseContext(pkg) [edit, read-only, under lock] + planTrackUpdate dry-run in a C2 <dialog>
-        (lists releases that will be superseded, e.g. a halted 20 % rollout; user types the package name)
-submitPlayReleaseAction(form) → requireUser → zod (incl. typed token) → services/google-release.submit
+view:   getReleaseContext(pkg) [edit, read-only, under lock] + planTrackUpdate dry-run in the confirm dialog
+        (lists releases that will be superseded, e.g. a halted 20 % rollout; the package name is typed only
+        when at least one release is superseded, otherwise a plain confirm; ADR-0013 dated amendment)
+production/google actions → requireUser → zod → services/google-release.sendPlayBuildToProduction
   → runStoreAction: fresh stage check → withAudit(pending 'google.release.submit')
      → GoogleStore.promote(pkg, {track:'production', status, userFraction, notes, expectSuperseded})
          LIVE: editLock(account) { POST edits · GET tracks/production · GET listings · plan (must match
@@ -165,15 +183,40 @@ submitPlayReleaseAction(form) → requireUser → zod (incl. typed token) → se
      → refreshApp(app,'action') now (dirty re-run if needed) and +20 s
   → CHANGES_ALREADY_IN_REVIEW → "Changes already in review: wait, or cancel the review in Play Console"
 ```
+Apple one-step send (v2, `/products/<id>/production/apple`, ADR-0014 dated amendment):
+```
+view:   getReleaseContext(appId) [all builds, any state] → build picker (ineligible builds disabled with the reason)
+        + describeAppleSend dry-run (the planned steps) in the confirm dialog
+sendAppleBuildToReviewAction → requireUser → zod → services/apple-release.sendAppleBuildToReview
+  → runStoreAction 'apple.release.send': fresh read → sendToReviewRefusal · appleSendEligibility · planAppleDraft
+     · submit rules (submitRefusal, chooseDraft) — every predictable refusal before the first write
+  → executeDraftPlan (create/rename version → attach build → what's new → release type → phased) → submitForReview
+  → resumable: a later call plans only the missing steps (stage draft / ready_for_review allow sendToReview)
+```
 Apple release after approval:
 ```
-wizard: getReleaseContext(appId) → pending stage = awaiting_release (PENDING_DEVELOPER_RELEASE)
+view: getReleaseContext(appId) → pending stage = awaiting_release (PENDING_DEVELOPER_RELEASE)
 releaseAppleVersionAction (C2: type the version) → services/apple-release.release
   → fresh context → allowedActions('releaseVersion') → withAudit(pending 'apple.release.release')
   → AppleStore.releaseVersion(vid): POST /v1/appStoreVersionReleaseRequests   (irreversible, no retry)
   → refreshApp → pending becomes releasing → live, with the phased rollout ACTIVE if it was armed
 ```
-Apple rejection: the submission becomes UNRESOLVED_ISSUES. The wizard offers four actions: edit the version,
+Bulk expire of Apple builds (admin only, ADR-0024):
+```
+builds page: listBuilds(appId) ∥ getReleaseContext(appId) → appleBuildRows(inventory, protectedBuilds(versions))
+expireAppleBuildsAction → requireAdmin → zod (token `expire <N>`, 1..50 ids) → services/builds.expireAppleBuilds
+  → assertAdmin → runStoreBatch 'apple.build.expire': prepare = the two reads; guard per build = allowedExpire
+     (live / in review / unknown version state / Beta App Review refuse; in-group builds need confirmInUseIds)
+  → one pending-first audit row per build → store.expireBuild(id) (PATCH expired=true; irreversible)
+```
+Store-account user change (admin only, ADR-0025, ADR-0027):
+```
+users page: getStoreUsers(accountId) [fresh list, never cached; 403 or no Developer ID → SetupHint, not an error]
+action → requireAdmin → zod → services/store-users.<mutation> → runAccountAction:
+  admin check → check (fresh list + pure guard: appleUserRefusal / appleRolesRefusal / playUserRefusal)
+  → withAudit(pending 'apple.user.*' | 'google.user.*' | 'google.grant.set') → adapter → health.usersAccess
+```
+Apple rejection: the submission becomes UNRESOLVED_ISSUES. The production view offers four actions: edit the version,
 "resolve & resubmit" (items `resolved:true`, then `submitted:true`), "remove item" (`removed:true`; this is also
 the path for a partially ACCEPTED submission) and cancel.
 
@@ -234,6 +277,11 @@ confirms):
 | 0015 | On-demand store reads for drill-downs (testers, Play groups, wizard context, app picker): a narrow exception to ADR-0005 | data needed rarely and must be fresh before mutating |
 | 0016 | Product management is admin-only; members operate channels and releases | strict reading of the BRIEF role split; confirm with owner |
 | 0017 | Audit row written `pending` before the store call, `progress` per step, boot sweep to `interrupted` | irreversible calls always leave a trace |
+
+v2 rework (2026-12-06, all Accepted, decider Ladislav Soukup): 0023 the scope (six functions; Apple builds are
+expired, not deleted; Google builds and testers read-only; store-account users fully managed), 0024 expire, never
+delete, 0025 store-account user management and key escalation, 0026 the per-channel dashboard model, 0027 the
+account-level action path. ADR-0013, 0014, 0015 and 0016 carry dated amendments (2026-12-06).
 
 Usage stats (v1.1): 0018 (Accepted) sources: Apple Analytics Reports + the Play statistics export in Cloud
 Storage, once a day; 0019 (Proposed) the scheduler creates Apple analytics report requests outside
@@ -311,3 +359,34 @@ reasons collecting, admin_required, below_threshold, country_only, no_files and 
   instances exist (≥ 48 h after creation), `LIVE_RECORD=1 pnpm test:live` to record the real file columns,
   delimiter and encoding as `live-*` fixtures. Google stats: no credentials yet (needs `gcsBucketId` in
   `.local-credentials/google.json`).
+
+## 13. As built v2 (2026-12-06)
+The rework of [v2-rework](docs/design/v2-rework.md) is built: six primary functions (production, channels,
+testers and public links, store-account users, builds, dashboard). The code is the truth; where this section or a
+detail doc differs from the design doc, the detail doc and the code win.
+- **Routes.** `/products/<id>/{production,channels,builds}/{apple,google}` (function index pages redirect to the
+  first linked store, Apple first), channel detail `/channels/apple/<groupId>` and `/channels/google/<track>`,
+  `/admin/store-users` and `/admin/accounts/<id>/users`. The old `/apple`, `/google`, `/release/apple` and
+  `/release/google` pages are redirects. A product layout renders the tabs Overview · Production · Channels ·
+  Builds · Settings. See [screens](docs/design/screens.md).
+- **Dashboard model (ADR-0026).** The snapshot (`SNAPSHOT_SCHEMA = 2`) gains `channels`: one row per channel
+  (Apple production, each TestFlight group; Play production, internal, each closed track, open only when used)
+  with a fixed ten-state vocabulary (available, in review, waiting for review, rejected, rolling out, halted,
+  approved, processing, needs action, empty), a `current` slot and a `next` slot. Buckets remain only for the
+  attention count. Boot `reclassifyAll` rewrites schema-1 rows; a row whose reclassify failed has no `channels`
+  and readers use `snapshot.channels ?? []`. See [domain-model](docs/design/domain-model.md) §7.
+- **Database.** One migration, `0004_v2_rework`: `store_accounts.developer_id` and the table `play_join_links`
+  (primary key store app + track). See [db-schema](docs/design/db-schema.md).
+- **Adapters.** New methods: Apple `listBuilds`, `listBetaGroups`, `expireBuild`, `updateGroupPublicLink`,
+  `listTeamUsers`, `listTeamInvitations`, `listUserVisibleApps`, `inviteTeamUser`, `updateTeamUser`,
+  `removeTeamUser`, `cancelTeamInvitation`; Google `listBuilds`, `listDeveloperUsers`, `createDeveloperUser`,
+  `updateDeveloperUser`, `deleteDeveloperUser`, `createGrant`, `updateGrant`, `deleteGrant`. There is no build
+  delete and no Play tester write. See [store-adapter](docs/design/store-adapter.md).
+- **API limits (stated verbatim).** No build delete on either store. Play testers and join links are not in the
+  API. Play has no upload date.
+- **Security.** Store-user management needs a team key with the Admin role (Apple) and Admin permission plus a
+  stored Developer ID (Google); the escalation is opt-in and a 403 is a setup hint. Store-user audit rows are
+  admin-only; emails never reach audit params. See [security](docs/design/security.md) §16.
+- **Still UNCONFIRMED until a live run:** the items of the design doc §9 (for example whether an expired build
+  is listed without `filter[expired]`, the `PATCH /v1/users` visibleApps behaviour, the Play invitation shape),
+  each designed for both outcomes. The first live run of the new calls is recorded in §12 when it happens.

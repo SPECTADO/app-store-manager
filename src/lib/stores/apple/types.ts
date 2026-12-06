@@ -55,6 +55,9 @@ export interface AppleBuild {
   groupIds: string[];
 }
 
+/** Known `AppleBuild.processingState` values; the field stays `string` (unknown values pass through). */
+export type AppleProcessingState = 'PROCESSING' | 'FAILED' | 'INVALID' | 'VALID';
+
 export interface AppleBetaGroup {
   id: string;
   name: string;
@@ -62,6 +65,94 @@ export interface AppleBetaGroup {
   hasAccessToAllBuilds: boolean;
   publicLinkEnabled: boolean;
   publicLink: string | null;
+  /** v2 (design v2-rework §2.2); stored schema-1 groups get the defaults from reclassify (§3.6) */
+  publicLinkId: string | null;
+  publicLinkLimitEnabled: boolean;
+  publicLinkLimit: number | null;
+}
+
+/** A build of the on-demand inventory (ADR-0015) with the App Store version it is attached to. */
+export interface AppleInventoryBuild extends AppleBuild {
+  /** include=appStoreVersion; state = appVersionState ?? mapped appStoreState */
+  storeVersion: { id: string; versionString: string; state: string } | null;
+}
+
+export interface AppleBuildInventory {
+  builds: AppleInventoryBuild[];
+  groups: AppleBetaGroup[];
+  /** more builds than the page cap allowed */
+  truncated: boolean;
+}
+
+/** Only the keys present are sent. limit 1..10000. */
+export interface ApplePublicLinkPatch {
+  enabled?: boolean;
+  limitEnabled?: boolean;
+  limit?: number | null;
+}
+
+// ── Store-account users (design v2-rework §2.2) ────────────────────────────────────────────────────────────
+
+export type AppleUserRole =
+  | 'ADMIN'
+  | 'FINANCE'
+  | 'ACCOUNT_HOLDER'
+  | 'SALES'
+  | 'MARKETING'
+  | 'APP_MANAGER'
+  | 'DEVELOPER'
+  | 'ACCESS_TO_REPORTS'
+  | 'CUSTOMER_SUPPORT'
+  | 'CREATE_APPS'
+  | 'CLOUD_MANAGED_DEVELOPER_ID'
+  | 'CLOUD_MANAGED_APP_DISTRIBUTION'
+  | 'GENERATE_INDIVIDUAL_KEYS';
+
+export interface AppleVisibleApp {
+  id: string;
+  name: string | null;
+}
+
+export interface AppleTeamUser {
+  id: string;
+  /** the Apple Account email */
+  username: string;
+  firstName: string | null;
+  lastName: string | null;
+  /** AppleUserRole values; unknown values pass through */
+  roles: string[];
+  allAppsVisible: boolean;
+  provisioningAllowed: boolean;
+  visibleApps: AppleVisibleApp[];
+  /** more than limit[visibleApps]=50: read the full list with listUserVisibleApps */
+  visibleAppsTruncated: boolean;
+}
+
+export interface AppleTeamInvitation extends Omit<AppleTeamUser, 'username'> {
+  email: string;
+  /** optional in the API answer (§9): missing → null */
+  expirationDate: ISO | null;
+}
+
+export interface AppleTeamInviteInput {
+  email: string;
+  firstName: string;
+  lastName: string;
+  roles: AppleUserRole[];
+  allAppsVisible: boolean;
+  provisioningAllowed: boolean;
+  visibleAppIds: string[];
+}
+
+export interface AppleTeamUserPatch {
+  roles: AppleUserRole[];
+  allAppsVisible: boolean;
+  provisioningAllowed: boolean;
+  /**
+   * undefined = app access is not touched (no `relationships.visibleApps` in the PATCH); an array = the COMPLETE new
+   * list (full replacement); ignored when allAppsVisible
+   */
+  visibleAppIds?: string[];
 }
 
 export interface AppleRateLimit {

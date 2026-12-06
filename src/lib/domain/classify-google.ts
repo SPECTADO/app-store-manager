@@ -6,6 +6,7 @@ import type {
   PlayTrackKind,
 } from '@/lib/stores/google/types';
 import type { ClassifyContext } from './classify-apple';
+import { googleChannels } from './channels';
 import { finalizeEntries } from './dashboard';
 import { compareVersionCodes, derivePlayStage, joinReleases, playPhase, playRawState, type JoinedRelease } from './release-stage';
 import { SNAPSHOT_SCHEMA, type Bucket, type LiveRole, type SnapshotEntry, type StoreSnapshot } from './types';
@@ -127,7 +128,7 @@ function entryFor(track: string, j: JoinedRelease, p: Placement, labels: Readonl
 }
 
 /** Track names to classify: every listed track plus tracks seen only in summaries (e.g. a release in review). */
-function trackNames(tracks: readonly PlayTrack[], summaries: PlaySummaries): string[] {
+export function trackNames(tracks: readonly PlayTrack[], summaries: PlaySummaries): string[] {
   const names = tracks.map((t) => t.track);
   for (const name of Object.keys(summaries)) if (!names.includes(name)) names.push(name);
   return names;
@@ -182,6 +183,7 @@ export function classifyGoogle(state: GoogleAppState, ctx: ClassifyContext): Sto
       reviewStateKnown: reviewStateKnown(state.summaries),
       versionLabels,
     },
+    channels: googleChannels(state, versionLabels),
   };
 }
 

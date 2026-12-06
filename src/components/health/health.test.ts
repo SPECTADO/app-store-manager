@@ -5,6 +5,7 @@ import type { AccountHealthView, AppHealthView, SystemHealth } from '@/lib/servi
 import { AccountsTable } from './accounts-table';
 import { AppsTable } from './apps-table';
 import { formatBytes } from './format';
+import { MockUserManagementControls } from './mock-controls';
 import { SystemCard } from './system-card';
 
 const NOW = Date.parse('2026-10-12T12:00:00Z');
@@ -81,5 +82,16 @@ describe('formatBytes', () => {
     expect(formatBytes(null)).toBe('n/a');
     expect(formatBytes(10)).toBe('10 B');
     expect(formatBytes(5 * 1024 * 1024)).toBe('5.0 MB');
+  });
+});
+
+describe('MockUserManagementControls', () => {
+  it('offers allow and forbid per store', () => {
+    const html = renderToStaticMarkup(h(MockUserManagementControls));
+    expect(html).toContain('Mock store-user management');
+    expect(html).toContain('name="store" value="apple"');
+    expect(html).toContain('name="store" value="google"');
+    expect(html.match(/name="enabled"[^>]*value="true"|value="true"[^>]*name="enabled"/g)).toHaveLength(2);
+    expect(html.match(/name="enabled"[^>]*value="false"|value="false"[^>]*name="enabled"/g)).toHaveLength(2);
   });
 });

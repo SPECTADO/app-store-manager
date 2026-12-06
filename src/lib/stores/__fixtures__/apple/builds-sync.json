@@ -1,35 +1,191 @@
 {
   "data": [
     {
-      "type": "builds", "id": "b-420",
-      "attributes": { "version": "420", "uploadedDate": "2026-10-09T10:00:00-07:00", "expirationDate": "2027-01-07T10:00:00-08:00", "expired": false, "processingState": "VALID", "buildAudienceType": "APP_STORE_ELIGIBLE", "usesNonExemptEncryption": false },
+      "type": "builds",
+      "id": "b-421",
+      "attributes": {
+        "version": "421",
+        "uploadedDate": "2026-10-10T08:00:00-07:00",
+        "expirationDate": "2027-01-08T08:00:00-08:00",
+        "expired": false,
+        "processingState": "PROCESSING",
+        "buildAudienceType": null,
+        "usesNonExemptEncryption": null
+      },
       "relationships": {
-        "preReleaseVersion": { "data": { "type": "preReleaseVersions", "id": "prv-331" } },
-        "buildBetaDetail": { "data": { "type": "buildBetaDetails", "id": "bbd-420" } },
-        "betaGroups": { "data": [ { "type": "betaGroups", "id": "bg-team" } ] },
-        "betaAppReviewSubmission": { "data": null }
+        "preReleaseVersion": {
+          "data": {
+            "type": "preReleaseVersions",
+            "id": "prv-331"
+          }
+        },
+        "buildBetaDetail": {
+          "data": null
+        },
+        "betaGroups": {
+          "data": []
+        },
+        "betaAppReviewSubmission": {
+          "data": null
+        }
       }
     },
     {
-      "type": "builds", "id": "b-415",
-      "attributes": { "version": "415", "uploadedDate": "2026-10-01T10:00:00-07:00", "expirationDate": "2026-12-30T10:00:00-08:00", "expired": false, "processingState": "VALID", "buildAudienceType": "APP_STORE_ELIGIBLE", "usesNonExemptEncryption": null },
+      "type": "builds",
+      "id": "b-420",
+      "attributes": {
+        "version": "420",
+        "uploadedDate": "2026-10-09T10:00:00-07:00",
+        "expirationDate": "2027-01-07T10:00:00-08:00",
+        "expired": false,
+        "processingState": "VALID",
+        "buildAudienceType": "APP_STORE_ELIGIBLE",
+        "usesNonExemptEncryption": false
+      },
       "relationships": {
-        "preReleaseVersion": { "data": { "type": "preReleaseVersions", "id": "prv-330" } },
-        "buildBetaDetail": { "data": { "type": "buildBetaDetails", "id": "bbd-415" } },
-        "betaGroups": { "data": [ { "type": "betaGroups", "id": "bg-public" } ] },
-        "betaAppReviewSubmission": { "data": { "type": "betaAppReviewSubmissions", "id": "bars-415" } }
+        "preReleaseVersion": {
+          "data": {
+            "type": "preReleaseVersions",
+            "id": "prv-331"
+          }
+        },
+        "buildBetaDetail": {
+          "data": {
+            "type": "buildBetaDetails",
+            "id": "bbd-420"
+          }
+        },
+        "betaGroups": {
+          "data": [
+            {
+              "type": "betaGroups",
+              "id": "bg-team"
+            }
+          ]
+        },
+        "betaAppReviewSubmission": {
+          "data": null
+        }
+      }
+    },
+    {
+      "type": "builds",
+      "id": "b-415",
+      "attributes": {
+        "version": "415",
+        "uploadedDate": "2026-10-01T10:00:00-07:00",
+        "expirationDate": "2026-12-30T10:00:00-08:00",
+        "expired": false,
+        "processingState": "VALID",
+        "buildAudienceType": "APP_STORE_ELIGIBLE",
+        "usesNonExemptEncryption": null
+      },
+      "relationships": {
+        "preReleaseVersion": {
+          "data": {
+            "type": "preReleaseVersions",
+            "id": "prv-330"
+          }
+        },
+        "buildBetaDetail": {
+          "data": {
+            "type": "buildBetaDetails",
+            "id": "bbd-415"
+          }
+        },
+        "betaGroups": {
+          "data": [
+            {
+              "type": "betaGroups",
+              "id": "bg-public"
+            }
+          ]
+        },
+        "betaAppReviewSubmission": {
+          "data": {
+            "type": "betaAppReviewSubmissions",
+            "id": "bars-415"
+          }
+        }
       }
     }
   ],
   "included": [
-    { "type": "preReleaseVersions", "id": "prv-331", "attributes": { "version": "3.3.1", "platform": "IOS" } },
-    { "type": "preReleaseVersions", "id": "prv-330", "attributes": { "version": "3.3.0", "platform": "IOS" } },
-    { "type": "buildBetaDetails", "id": "bbd-420", "attributes": { "internalBuildState": "IN_BETA_TESTING", "externalBuildState": "READY_FOR_BETA_SUBMISSION", "autoNotifyEnabled": true } },
-    { "type": "buildBetaDetails", "id": "bbd-415", "attributes": { "internalBuildState": "IN_BETA_TESTING", "externalBuildState": "IN_BETA_TESTING", "autoNotifyEnabled": true } },
-    { "type": "betaGroups", "id": "bg-team", "attributes": { "name": "Team", "isInternalGroup": true, "publicLinkEnabled": false, "publicLink": null, "hasAccessToAllBuilds": true } },
-    { "type": "betaGroups", "id": "bg-public", "attributes": { "name": "Public Beta", "isInternalGroup": false, "publicLinkEnabled": true, "publicLink": "https://testflight.apple.com/join/AbCdEf12", "hasAccessToAllBuilds": false } },
-    { "type": "betaAppReviewSubmissions", "id": "bars-415", "attributes": { "betaReviewState": "APPROVED", "submittedDate": "2026-10-02T09:00:00Z" } }
+    {
+      "type": "preReleaseVersions",
+      "id": "prv-331",
+      "attributes": {
+        "version": "3.3.1",
+        "platform": "IOS"
+      }
+    },
+    {
+      "type": "preReleaseVersions",
+      "id": "prv-330",
+      "attributes": {
+        "version": "3.3.0",
+        "platform": "IOS"
+      }
+    },
+    {
+      "type": "buildBetaDetails",
+      "id": "bbd-420",
+      "attributes": {
+        "internalBuildState": "IN_BETA_TESTING",
+        "externalBuildState": "READY_FOR_BETA_SUBMISSION",
+        "autoNotifyEnabled": true
+      }
+    },
+    {
+      "type": "buildBetaDetails",
+      "id": "bbd-415",
+      "attributes": {
+        "internalBuildState": "IN_BETA_TESTING",
+        "externalBuildState": "IN_BETA_TESTING",
+        "autoNotifyEnabled": true
+      }
+    },
+    {
+      "type": "betaGroups",
+      "id": "bg-team",
+      "attributes": {
+        "name": "Team",
+        "isInternalGroup": true,
+        "publicLinkEnabled": false,
+        "publicLink": null,
+        "hasAccessToAllBuilds": true
+      }
+    },
+    {
+      "type": "betaGroups",
+      "id": "bg-public",
+      "attributes": {
+        "name": "Public Beta",
+        "isInternalGroup": false,
+        "publicLinkEnabled": true,
+        "publicLink": "https://testflight.apple.com/join/AbCdEf12",
+        "hasAccessToAllBuilds": false,
+        "publicLinkId": "AbCdEf12",
+        "publicLinkLimitEnabled": true,
+        "publicLinkLimit": 500
+      }
+    },
+    {
+      "type": "betaAppReviewSubmissions",
+      "id": "bars-415",
+      "attributes": {
+        "betaReviewState": "APPROVED",
+        "submittedDate": "2026-10-02T09:00:00Z"
+      }
+    }
   ],
-  "links": { "self": "https://api.appstoreconnect.apple.com/v1/builds" },
-  "meta": { "paging": { "total": 2, "limit": 50 } }
+  "links": {
+    "self": "https://api.appstoreconnect.apple.com/v1/builds"
+  },
+  "meta": {
+    "paging": {
+      "total": 2,
+      "limit": 50
+    }
+  }
 }

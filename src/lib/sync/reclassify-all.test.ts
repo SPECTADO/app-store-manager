@@ -70,7 +70,7 @@ describe('reclassifyAll', () => {
     const g = addApp('google', FIXTURE_IDS.google.scanner, 2);
     const fresh = appleSnapshot(a);
     const stale = { ...googleSnapshot(g), entries: [], stage: {} } as unknown as StoreSnapshot;
-    put(a, 1, { ...fresh, entries: [] }, 7); // current version: must stay untouched, even though it looks wrong
+    put(a, 2, { ...fresh, entries: [] }, 7); // current version: must stay untouched, even though it looks wrong
     put(g, 0, stale, 0);
 
     const r = reclassifyAll(() => NOW);
@@ -79,10 +79,36 @@ describe('reclassifyAll', () => {
     expect(row(a)?.data?.entries).toEqual([]);
     expect(row(a)?.attention).toBe(7);
     const rewritten = row(g);
-    expect(rewritten?.schemaVersion).toBe(1);
+    expect(rewritten?.schemaVersion).toBe(2);
     expect(rewritten?.data?.entries).toEqual(googleSnapshot(g).entries);
     expect(rewritten?.data?.entries.length).toBeGreaterThan(0);
     expect(rewritten?.status).toBe('ok');
+  });
+
+  it('upgrades a stored schema-1 row (no channels) to schema 2 with channels', () => {
+    const a = addApp('apple', FIXTURE_IDS.apple.tickets, 1);
+    const g = addApp('google', FIXTURE_IDS.google.scanner, 2);
+    const old = (s: StoreSnapshot) => JSON.parse(JSON.stringify({ ...s, schema: 1, channels: undefined })) as unknown;
+    put(a, 1, old(appleSnapshot(a)), 0);
+    put(g, 1, old(googleSnapshot(g)), 0);
+    expect(reclassifyAll(() => NOW)).toEqual({ rewritten: 2, failed: 0 });
+    for (const id of [a, g]) {
+      const r = row(id);
+      expect(r?.schemaVersion).toBe(2);
+      expect(r?.data?.schema).toBe(2);
+      expect((r?.data?.channels ?? []).length).toBeGreaterThan(0);
+    }
+    expect(row(a)?.data?.channels).toEqual(appleSnapshot(a).channels);
+    expect(row(g)?.data?.channels).toEqual(googleSnapshot(g).channels);
+  });
+
+  it('an unreadable schema-1 row stays on schema 1 without channels', () => {
+    const g = addApp('google', FIXTURE_IDS.google.scanner, 1);
+    const broken = { schema: 1, store: 'google', storeAppId: g, appRef: 'x', google: { tracks: 'nope' } };
+    put(g, 1, broken, 2);
+    expect(reclassifyAll(() => NOW)).toEqual({ rewritten: 0, failed: 1 });
+    expect(row(g)?.schemaVersion).toBe(1);
+    expect(row(g)?.data?.channels).toBeUndefined();
   });
 
   it('an unreadable row keeps its data and gets an internal error row', () => {

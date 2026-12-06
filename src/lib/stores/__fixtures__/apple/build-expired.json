@@ -1,0 +1,14 @@
+{
+  "data": {
+    "type": "builds",
+    "id": "b-380",
+    "attributes": {
+      "version": "380",
+      "expired": true,
+      "processingState": "VALID"
+    }
+  },
+  "links": {
+    "self": "https://api.appstoreconnect.apple.com/v1/builds/b-380"
+  }
+}

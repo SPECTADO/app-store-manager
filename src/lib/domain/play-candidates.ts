@@ -8,7 +8,7 @@ import type {
   PlayTrackRelease,
 } from '@/lib/stores/google/types';
 import { classifyTrack } from './classify-google';
-import { compareVersionCodes } from './release-stage';
+import { compareVersionCodes, maxVersionCode } from './release-stage';
 
 /**
  * Play build picker (screens.md promote form and release wizard): track releases ∪ bundles, labelled from release
@@ -28,6 +28,8 @@ export interface PlayCandidate {
   label: string;
   name: string | null;
   sha256: string | null;
+  /** an app bundle, or an APK (apks.list); a code in both lists counts as a bundle */
+  type: 'bundle' | 'apk';
   /** tracks that reference this versionCode, in track order */
   tracks: PlayCandidatePlacement[];
   /** "beta: completed, production: inProgress 20 %" or "not on any track" */
@@ -39,6 +41,8 @@ export interface PlayCandidate {
 export interface PlayCandidateInput {
   tracks: readonly PlayTrack[];
   bundles: readonly PlayBundle[];
+  /** the APKs of the same edit (design v2-rework §2.4) */
+  apks?: readonly PlayBundle[];
   /** optional extra names (e.g. PlayReleaseContext.productionSummaries) */
   productionSummaries?: readonly PlayReleaseSummary[];
 }
@@ -58,7 +62,8 @@ export function playCandidates(input: PlayCandidateInput, versionLabels: Readonl
       }
     }
   }
-  const sha = new Map(input.bundles.map((b) => [b.versionCode, b.sha256]));
+  const bundleCodes = new Set(input.bundles.map((b) => b.versionCode));
+  const sha = new Map([...(input.apks ?? []), ...input.bundles].map((b) => [b.versionCode, b.sha256]));
   const summaryName = (vc: string) =>
     input.productionSummaries?.find((s) => s.versionCodes.includes(vc) && s.releaseName)?.releaseName ?? null;
   const codes = [...new Set([...releasesByCode.keys(), ...sha.keys()])].sort((a, b) => compareVersionCodes(b, a));
@@ -79,6 +84,7 @@ export function playCandidates(input: PlayCandidateInput, versionLabels: Readonl
       label,
       name,
       sha256: hash,
+      type: bundleCodes.has(vc) || !(input.apks ?? []).some((a) => a.versionCode === vc) ? 'bundle' : 'apk',
       tracks,
       where: tracks.length ? tracks.map(placementText).join(', ') : 'not on any track',
       releaseNotes: refs.find((r) => r.release.releaseNotes.length > 0)?.release.releaseNotes.map((n) => ({ ...n })) ?? [],
@@ -87,8 +93,8 @@ export function playCandidates(input: PlayCandidateInput, versionLabels: Readonl
 }
 
 /** The versionCodes the planner accepts (`PlanContext.candidates`). */
-export function candidateVersionCodes(input: Pick<PlayCandidateInput, 'tracks' | 'bundles'>): string[] {
-  return playCandidates({ tracks: input.tracks, bundles: input.bundles }).map((c) => c.versionCode);
+export function candidateVersionCodes(input: Pick<PlayCandidateInput, 'tracks' | 'bundles' | 'apks'>): string[] {
+  return playCandidates({ tracks: input.tracks, bundles: input.bundles, apks: input.apks }).map((c) => c.versionCode);
 }
 
 const TESTING_KINDS: readonly PlayTrackKind[] = ['internal', 'closed', 'open'];
@@ -113,4 +119,25 @@ export function allowedPromote(track: string, versionCode: string, candidates: r
 /** Testing tracks a build can be promoted to (form select), in track order. */
 export function promoteTargets(tracks: readonly PlayTrack[]): string[] {
   return tracks.map((t) => t.track).filter((name) => TESTING_KINDS.includes(classifyTrack(name).kind));
+}
+
+export type PlaySendIneligible = 'not_newer_than_live' | 'already_rolling_out';
+
+/**
+ * One-step send to production (design v2-rework §3.5). The stage guard stays `allowedPlayActions(stage)`;
+ * this adds the two build-level reasons. null = eligible.
+ */
+export function playSendEligibility(
+  c: PlayCandidate,
+  production: readonly PlayTrackRelease[],
+): { reason: PlaySendIneligible; text: string } | null {
+  if (production.some((r) => (r.status === 'inProgress' || r.status === 'halted') && r.versionCodes.includes(c.versionCode))) {
+    return { reason: 'already_rolling_out', text: `versionCode ${c.versionCode} is already rolling out on production` };
+  }
+  const liveCodes = production.filter((r) => r.status === 'completed').flatMap((r) => r.versionCodes);
+  const live = maxVersionCode(liveCodes);
+  if (live !== '' && compareVersionCodes(c.versionCode, live) <= 0) {
+    return { reason: 'not_newer_than_live', text: `versionCode ${c.versionCode} is not newer than the live versionCode ${live}` };
+  }
+  return null;
 }

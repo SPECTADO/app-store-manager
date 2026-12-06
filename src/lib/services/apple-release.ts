@@ -4,6 +4,7 @@ import { products, storeApps } from '@/db/schema';
 import type { ProductRow, StoreAppRow } from '@/db/schema';
 import { GuardError } from '@/lib/actions/result';
 import { db } from '@/lib/db';
+import { appleVersionSlot } from '@/lib/domain/channels';
 import {
   type AppleDraftInput,
   type AppleDraftPlan,
@@ -14,18 +15,22 @@ import {
 } from '@/lib/domain/plan-apple-draft';
 import {
   type AppleStageDetail,
+  OPEN_SUBMISSION_STATES,
   REPLACED,
   RFD,
   allowedAppleActions,
+  appleSendEligibility,
   canRemoveSubmissionItem,
   deriveAppleStage,
   isoTime,
   rawVersionState,
+  sendToReviewRefusal,
   sortVersions,
   versionState,
 } from '@/lib/domain/release-stage';
-import type { Actor, AppleReleaseAction, ApplePendingStage, PhasedState } from '@/lib/domain/types';
+import type { Actor, AppleReleaseAction, ApplePendingStage, ChannelState, PhasedState } from '@/lib/domain/types';
 import type { AppleStore } from '@/lib/stores/apple/interface';
+import { chooseDraft, submitRefusal as openSubmissionsRefusal } from '@/lib/stores/apple/submit-plan';
 import type { AppleBuild, AppleReleaseContext, AppleSubmission, AppleVersion } from '@/lib/stores/apple/types';
 import { type ProgressFn, isStoreError } from '@/lib/stores/errors';
 import { registry } from '@/lib/stores/registry';
@@ -636,5 +641,330 @@ export async function setApplePhasedArmed(actor: Actor, storeAppId: string, vers
       if (!phasedId) throw new GuardError(STALE);
       await store.disablePhasedRelease(phasedId);
     },
+  });
+}
+
+// ── One-step send (design v2-rework §4.3) ────────────────────────────────────────────────────────────────────
+
+/** versionString is not an input: it is always the build's marketingVersion (§3.5) */
+export interface AppleSendInput {
+  buildId: string;
+  releaseType: 'MANUAL' | 'AFTER_APPROVAL';
+  phased: boolean;
+  whatsNew?: string | null;
+  whatsNewPrefill?: string | null;
+}
+
+export interface AppleSendResult {
+  versionId: string;
+  submissionId: string;
+  reused: boolean;
+  /** the human-readable steps that were executed, in order (the last one is the submit) */
+  steps: string[];
+}
+
+interface AppleSendPrepared {
+  build: AppleBuild;
+  versionString: string;
+  stage: AppleStageDetail;
+  plan: AppleDraftPlan;
+  /** human-readable, for the dialog and the result */
+  steps: string[];
+}
+
+const releaseTypeText = (t: 'MANUAL' | 'AFTER_APPROVAL') => (t === 'AFTER_APPROVAL' ? 'automatic release after approval' : 'manual release after approval');
+
+/** The planner ops as sentences; `stage.version` is the reused editable version (null when one is created). */
+function describeSteps(plan: AppleDraftPlan, stage: AppleStageDetail, build: AppleBuild): string[] {
+  const editable = plan.versionId ? stage.version : null;
+  const out: string[] = [];
+  for (const step of plan.steps) {
+    switch (step.op) {
+      case 'createVersion':
+        out.push(`Create version ${step.versionString}${step.buildId ? ` with build ${build.number}` : ''}`);
+        break;
+      case 'updateVersion':
+        if (step.patch.versionString !== undefined) {
+          out.push(`Rename version ${editable?.versionString ?? ''} to ${step.patch.versionString}`);
+        }
+        if (step.patch.releaseType !== undefined) out.push(`Set the release to ${releaseTypeText(step.patch.releaseType)}`);
+        break;
+      case 'setVersionBuild':
+        out.push(
+          editable?.build
+            ? `Replace build ${editable.build.number} with ${build.number}`
+            : `Attach build ${build.number}`,
+        );
+        break;
+      case 'setWhatsNew':
+        out.push("Set What's New in every locale");
+        break;
+      case 'enablePhasedRelease':
+        out.push('Enable the phased release');
+        break;
+      case 'disablePhasedRelease':
+        out.push('Disable the phased release');
+        break;
+    }
+  }
+  out.push('Submit for review');
+  return out;
+}
+
+/**
+ * Every predictable refusal of the one-step send, in order, on one release context and with no write (the guard of
+ * `sendAppleBuildToReview` and the dry run of `describeAppleSend`). Throws GuardError.
+ */
+function prepareAppleSend(context: AppleReleaseContext, input: AppleSendInput): AppleSendPrepared {
+  const stage = deriveAppleStage(context);
+  const stageRefusal = sendToReviewRefusal(stage);
+  if (stageRefusal) throw new GuardError(stageRefusal);
+
+  const build = context.builds.find((b) => b.id === input.buildId);
+  if (!build) throw new GuardError('The selected build was not found in the store: reload the page');
+  const ineligible = appleSendEligibility(build, context.versions);
+  if (ineligible) throw new GuardError(`This build cannot be sent: ${ineligible.text}`);
+  // appleSendEligibility guarantees a marketing version
+  const versionString = build.marketingVersion ?? '';
+
+  let plan: AppleDraftPlan;
+  try {
+    plan = planAppleDraft(context, { ...input, versionString });
+  } catch (e) {
+    if (e instanceof AppleDraftPlanError) throw new GuardError(e.message);
+    throw e;
+  }
+
+  // A version holding a build of another train cannot be renamed (the store refuses it, §2.5): refuse up front.
+  const editable = plan.versionId !== null ? stage.version : null;
+  if (editable?.build && editable.versionString !== versionString) {
+    const heldBuild = editable.build;
+    const held = context.builds.find((b) => b.id === heldBuild.id);
+    if (held?.marketingVersion && held.marketingVersion !== versionString) {
+      throw new GuardError(
+        `Version ${editable.versionString} already holds build ${held.number} of version ${held.marketingVersion}, so it cannot be renamed to ${versionString}: remove that version in App Store Connect, then send again`,
+      );
+    }
+  }
+
+  // The rules store.submitForReview would apply, on the same context: refuse here, before the first write.
+  const open = context.submissions.filter((s) => OPEN_SUBMISSION_STATES.includes(s.state));
+  const submitRefused = openSubmissionsRefusal(open);
+  if (submitRefused) throw new GuardError(submitRefused);
+  if (plan.versionId !== null) {
+    const choice = chooseDraft(
+      open.filter((s) => s.state === 'READY_FOR_REVIEW'),
+      plan.versionId,
+    );
+    if ('refusal' in choice) throw new GuardError(choice.refusal);
+  }
+  return { build, versionString, stage, plan, steps: describeSteps(plan, stage, build) };
+}
+
+/** Dry run for the dialog: the steps the send would execute on `context`; throws GuardError on a refusal. */
+export function describeAppleSend(context: AppleReleaseContext, input: AppleSendInput): string[] {
+  return prepareAppleSend(context, input).steps;
+}
+
+/** The audit target needs the version and build, which only the store read knows; falls back to the build id. */
+async function sendTarget(storeAppId: string, buildId: string): Promise<string> {
+  try {
+    const loaded = await loadStoreApp(storeAppId);
+    if (loaded.app.store === 'apple') {
+      const context = await registry.apple(loaded.account).getReleaseContext(loaded.app.storeRef);
+      const b = context.builds.find((x) => x.id === buildId);
+      if (b) return `${loaded.product.name} · App Store ← ${b.marketingVersion ?? '?'} (${b.number})`;
+    }
+    return `${loaded.product.name} · App Store ← build ${buildId}`;
+  } catch {
+    return 'Unknown store app'; // runStoreAction audits the real failure
+  }
+}
+
+/**
+ * One step from "a build" to "submitted": executes the planner diffs (create / rename / replace build / What's New /
+ * phased), then submits. Every predictable refusal comes before the first write (`prepareAppleSend`). Resumable: each
+ * step is a diff against fresh store state, so after a partial failure the same call plans only what is missing.
+ * Progress is one growing object `{ planned, done, versionId, submissionId?, reused?, submit? }`.
+ */
+export async function sendAppleBuildToReview(actor: Actor, storeAppId: string, input: AppleSendInput): Promise<AppleSendResult> {
+  let prepared: AppleSendPrepared | undefined;
+  const params: Record<string, unknown> = {
+    buildId: input.buildId,
+    releaseType: input.releaseType,
+    phased: input.phased,
+  };
+  const target = await sendTarget(storeAppId, input.buildId);
+  return runStoreAction({
+    actor,
+    storeAppId,
+    store: 'apple',
+    action: 'apple.release.send',
+    target,
+    params,
+    check: async ({ loaded, store }) => {
+      const context = await store.getReleaseContext(loaded.app.storeRef);
+      prepared = prepareAppleSend(context, input);
+      params.versionString = prepared.versionString;
+      params.buildNumber = prepared.build.number;
+      params.steps = [...prepared.plan.steps.map((s) => s.op), 'submit'];
+      // an existing version is reused: its id is known now (a created one only exists after the write)
+      if (prepared.plan.versionId !== null) params.versionId = prepared.plan.versionId;
+    },
+    run: async ({ loaded, store, onProgress }) => {
+      if (!prepared) throw new Error('sendAppleBuildToReview: no plan');
+      const { plan, steps } = prepared;
+      const appId = loaded.app.storeRef;
+      let draft: Record<string, unknown> = {
+        planned: plan.steps.map((s) => s.op),
+        done: [],
+        versionId: plan.versionId,
+      };
+      const saved = await executeDraftPlan(store, appId, plan, (p) => {
+        draft = p;
+        return onProgress(p);
+      });
+      draft = { ...draft, versionId: saved.versionId };
+      try {
+        const submitted = await store.submitForReview(appId, saved.versionId, (p) =>
+          onProgress({ ...draft, ...(typeof p.submissionId === 'string' ? { submissionId: p.submissionId } : {}), submit: p }),
+        );
+        await onProgress({ ...draft, submissionId: submitted.submissionId, reused: submitted.reused });
+        return { versionId: saved.versionId, submissionId: submitted.submissionId, reused: submitted.reused, steps };
+      } catch (e) {
+        // withAudit stores a StoreError's progress as the final progress: keep the draft-step record in it.
+        if (isStoreError(e)) {
+          const submit = e.progress;
+          e.progress = {
+            ...draft,
+            ...(typeof submit?.submissionId === 'string' ? { submissionId: submit.submissionId } : {}),
+            failedStep: 'submit',
+            ...(submit ? { submit } : {}),
+          };
+        }
+        throw e;
+      }
+    },
+  });
+}
+
+// ── Production view (live state + send form) ────────────────────────────────────────────────────────────────
+
+export interface AppleLiveView {
+  versionId: string;
+  versionString: string;
+  /** the build of the live version, joined from the builds of the context when present */
+  build: { number: string; uploadedDate: string | null; processingState: string | null } | null;
+  /** ChannelState of `appleVersionSlot` (available, rolling_out, halted, ...) */
+  state: ChannelState;
+  hint: string | null;
+  releaseType: AppleVersion['releaseType'];
+  phased: { state: PhasedState; day: number | null } | null;
+}
+
+export interface AppleSendBuildOption extends AppleBuildOption {
+  processingState: string;
+  /** why the build cannot be sent (disabled row), else null */
+  ineligible: string | null;
+  /** dry-run steps for the form defaults; null for an ineligible build */
+  steps: string[] | null;
+}
+
+export interface AppleProductionView {
+  storeAppId: string;
+  productId: string;
+  productName: string;
+  appName: string;
+  appId: string;
+  consoleUrl: string;
+  live: AppleLiveView | null;
+  /** the existing wizard view: pending stage, allowed actions, version, submission, locales, draft defaults */
+  wizard: AppleWizardView;
+  /** why the one-step send is not offered at this stage; null = offered */
+  sendRefusal: string | null;
+  /** every build of the context, newest first */
+  builds: AppleSendBuildOption[];
+  /** form defaults of the send */
+  send: { buildId: string; releaseType: 'MANUAL' | 'AFTER_APPROVAL'; phased: boolean; whatsNew: string };
+  /** the editable version when it already carries a build: "prepared but not submitted" */
+  prepared: { versionString: string; buildNumber: string } | null;
+}
+
+function liveView(stage: AppleStageDetail, context: AppleReleaseContext): AppleLiveView | null {
+  const v = stage.live;
+  if (!v) return null;
+  const slot = appleVersionSlot(v);
+  const b = v.build ? context.builds.find((x) => x.id === v.build?.id) : undefined;
+  return {
+    versionId: v.id,
+    versionString: v.versionString,
+    build: v.build ? { number: v.build.number, uploadedDate: b?.uploadedDate ?? null, processingState: b?.processingState ?? null } : null,
+    state: slot.state,
+    hint: slot.hint ?? null,
+    releaseType: v.releaseType,
+    phased: v.phased ? { state: v.phased.state, day: v.phased.day } : null,
+  };
+}
+
+export function buildAppleProductionView(context: AppleReleaseContext, meta: AppleWizardMeta): AppleProductionView {
+  const stage = deriveAppleStage(context);
+  const wizard = buildAppleWizardView(context, meta);
+  const sendRefusal = sendToReviewRefusal(stage);
+  const editing = editsExisting(stage) ? stage.version : null;
+  const defaults = { releaseType: wizard.draft.releaseType, phased: wizard.draft.phased, whatsNew: wizard.draft.whatsNew };
+
+  const options = [...context.builds]
+    .sort((a, b) => isoTime(b.uploadedDate) - isoTime(a.uploadedDate))
+    .map((b): AppleSendBuildOption => {
+      let ineligible: string | null = appleSendEligibility(b, context.versions)?.text ?? sendRefusal;
+      let steps: string[] | null = null;
+      if (!ineligible) {
+        try {
+          steps = describeAppleSend(context, { buildId: b.id, ...defaults, whatsNewPrefill: defaults.whatsNew });
+        } catch (e) {
+          if (!(e instanceof GuardError)) throw e;
+          ineligible = e.message;
+        }
+      }
+      return {
+        id: b.id,
+        number: b.number,
+        marketingVersion: b.marketingVersion,
+        uploadedDate: b.uploadedDate,
+        label: buildLabel(b),
+        processingState: b.processingState,
+        ineligible,
+        steps,
+      };
+    });
+  const editBuild = editing?.build ? options.find((o) => o.id === editing.build?.id && !o.ineligible) : undefined;
+  const buildId = editBuild?.id ?? options.find((o) => !o.ineligible)?.id ?? '';
+  return {
+    storeAppId: meta.storeAppId,
+    productId: meta.productId,
+    productName: meta.productName,
+    appName: meta.appName,
+    appId: meta.appId,
+    consoleUrl: wizard.consoleUrl,
+    live: liveView(stage, context),
+    wizard,
+    sendRefusal,
+    builds: options,
+    send: { buildId, ...defaults },
+    prepared: editing?.build ? { versionString: editing.versionString, buildNumber: editing.build.number } : null,
+  };
+}
+
+/** Fresh release context → production view. Throws GuardError for an unknown / non-Apple app, StoreError on read failure. */
+export async function getAppleProduction(storeAppId: string): Promise<AppleProductionView> {
+  const loaded = await loadStoreApp(storeAppId);
+  if (loaded.app.store !== 'apple') throw new GuardError('This is not an Apple app');
+  const context = await registry.apple(loaded.account).getReleaseContext(loaded.app.storeRef);
+  return buildAppleProductionView(context, {
+    storeAppId: loaded.app.id,
+    productId: loaded.product.id,
+    productName: loaded.product.name,
+    appName: loaded.app.name,
+    appId: loaded.app.storeRef,
   });
 }

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { auditLog, products, storeAccounts, storeApps } from '@/db/schema';
+import { auditLog, playJoinLinks, products, storeAccounts, storeApps } from '@/db/schema';
 import type { StoreAccountRow, StoreAppRow } from '@/db/schema';
 import { GuardError, fromStoreError } from '@/lib/actions/result';
 import { accountSecretAad, encryptSecret } from '@/lib/crypto/secretbox';
@@ -14,7 +14,7 @@ import { refreshApp } from '@/lib/sync/sync-app';
 import { insertMember } from '@/test/actors';
 import { createTestDb } from '@/test/db';
 import { createFakeClock } from '@/test/fake-clock';
-import { describeRelease, getPromoteContext, getTrackTesters, previewPromote, promoteToTrack } from './play-tracks';
+import { describeRelease, getPlayChannel, getPlayChannelList, getPromoteContext, getTrackTesters, previewPromote, promoteToTrack } from './play-tracks';
 
 let database: AppDb;
 let actor: Actor;
@@ -59,7 +59,7 @@ describe('promote context and dry-run', () => {
   it('offers track releases and bundles as candidates and testing tracks as targets', async () => {
     const app = await addApp(FIXTURE_IDS.google.tickets, 'Tickets');
     const ctx = await getPromoteContext(app.id);
-    expect(ctx.targets).toEqual(['beta', 'alpha', 'internal']);
+    expect(ctx.targets).toEqual(['beta', 'alpha', 'partners', 'internal']);
     expect(ctx.candidates.map((c) => c.versionCode)).toContain('336');
     expect(ctx.candidates.find((c) => c.versionCode === '336')?.where).toBe('not on any track');
     expect(ctx.candidates.find((c) => c.versionCode === '331')?.label).toBe('3.3.1 (331)');
@@ -135,5 +135,44 @@ describe('tester groups', () => {
     const app = await addApp(FIXTURE_IDS.google.tickets, 'Tickets');
     expect(await getTrackTesters(app.id, 'beta')).toEqual({ googleGroups: ['acme-public-beta@googlegroups.com'] });
     await expect(getTrackTesters(app.id, 'nope')).rejects.toBeInstanceOf(GuardError);
+  });
+});
+
+describe('channels (design v2-rework §4.6)', () => {
+  it('lists the Play testing channels of the snapshot without production', async () => {
+    const app = await addApp(FIXTURE_IDS.google.tickets, 'Tickets');
+    const view = getPlayChannelList(app.id);
+    expect(view.channels.length).toBeGreaterThan(0);
+    expect(view.channels.every((c) => c.store === 'google' && c.kind !== 'production')).toBe(true);
+    expect(view.channels.some((c) => c.track === 'alpha')).toBe(true);
+    expect(view.links).toEqual({});
+  });
+
+  it('is empty for an app without a snapshot', () => {
+    expect(getPlayChannelList('nope').channels).toEqual([]);
+  });
+
+  it('reads one track on a fresh context: releases, builds, testers, link', async () => {
+    const app = await addApp(FIXTURE_IDS.google.tickets, 'Tickets');
+    database.insert(playJoinLinks).values({ storeAppId: app.id, track: 'alpha', url: 'https://play.google.com/apps/testing/com.acme.tickets' }).run();
+    const view = await getPlayChannel(app.id, 'alpha');
+    expect(view).toMatchObject({ track: 'alpha', kind: 'closed', joinLink: 'https://play.google.com/apps/testing/com.acme.tickets' });
+    expect(view.releases.length).toBeGreaterThan(0);
+    expect(view.releases[0]?.slot.refs.track).toBe('alpha');
+    expect(view.promote.candidates.length).toBeGreaterThan(0);
+    expect('googleGroups' in view.testers).toBe(true);
+  });
+
+  it('includes APK builds among the candidates', async () => {
+    const app = await addApp(FIXTURE_IDS.google.tickets, 'Tickets');
+    const ctx = await getPromoteContext(app.id);
+    expect(ctx.candidates.find((c) => c.versionCode === '300')?.type).toBe('apk');
+  });
+
+  it('refuses production, form-factor tracks and returns a null link by default', async () => {
+    const app = await addApp(FIXTURE_IDS.google.tickets, 'Tickets');
+    await expect(getPlayChannel(app.id, 'production')).rejects.toBeInstanceOf(GuardError);
+    await expect(getPlayChannel(app.id, 'wear:internal')).rejects.toBeInstanceOf(GuardError);
+    expect((await getPlayChannel(app.id, 'alpha')).joinLink).toBeNull();
   });
 });

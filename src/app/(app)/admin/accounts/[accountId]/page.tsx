@@ -1,7 +1,9 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { AccountActions } from '@/components/accounts/account-actions';
+import { DeveloperIdForm } from '@/components/accounts/developer-id-form';
 import { HealthSummary } from '@/components/accounts/health-summary';
+import { UserManagementLine } from '@/components/accounts/user-management-line';
 import { AccountStatsCard } from '@/components/stats/account-stats-card';
 import { BucketForm } from '@/components/stats/bucket-form';
 import { Alert } from '@/components/ui/alert';
@@ -60,6 +62,7 @@ export default async function AccountDetailPage({ params }: { params: Promise<{ 
             </dd>
           </dl>
           <HealthSummary account={account} />
+          <UserManagementLine accountId={account.id} health={account.health} />
         </CardBody>
       </Card>
 
@@ -109,6 +112,15 @@ export default async function AccountDetailPage({ params }: { params: Promise<{ 
                 </TBody>
               </Table>
             )}
+          </CardBody>
+        </Card>
+      ) : null}
+
+      {account.store === 'google' ? (
+        <Card>
+          <CardHeader title="Developer ID" />
+          <CardBody>
+            <DeveloperIdForm accountId={account.id} developerId={account.developerId ?? null} />
           </CardBody>
         </Card>
       ) : null}

@@ -34,3 +34,16 @@ a service may call the store. A refusal throws `GuardError` and is audited as ki
 
 - **Stored wizard state** — simpler screens, but drifts and cannot resume after console changes.
 - **Guard only in the UI** — a crafted POST could fire an action in the wrong stage.
+
+## Amendment 2026-12-06 (v2 rework, decided by Ladislav Soukup)
+
+- A new Apple action `sendToReview` is offered in the stages none, draft and ready_for_review. It is one confirmed
+  step that plans and runs the missing draft steps (create or rename the version, attach the build, what's new,
+  release type, phased) and then submits, as one audited action `apple.release.send`. `allowedAppleActions` keeps
+  `saveDraft` and `submitForReview` (used by the `unresolved` edit and by resume). The version string is always the
+  build's marketing version (Apple attaches a build only to the version of its own train); builds are checked by
+  `appleSendEligibility`, the stage by `sendToReviewRefusal`. Every predictable refusal happens before the first
+  write; the action is resumable because each step is a diff against fresh store state.
+- Adding a build to an external TestFlight group submits it for Beta App Review in the same audited action when
+  `needsBetaReview` says so; the stage guard of the group is `groupSendRefusal`.
+- Expiry guards (`allowedExpire`) are derived from fresh store data in the same way and fail closed (ADR-0024).

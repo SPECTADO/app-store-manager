@@ -8,24 +8,26 @@ import {
   resubmitAppleReviewAction,
   setApplePhasedArmedAction,
   setApplePhasedStateAction,
-  submitAppleReviewAction,
-} from '@/app/(app)/products/[productId]/release/apple/actions';
+} from '@/app/(app)/products/[productId]/production/apple/actions';
 import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { buttonClass } from '@/components/ui/button';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
+import { AppleSendForm } from '@/components/production/apple-send-form';
 import { StateBadge } from '@/components/ui/state-badge';
-import type { AppleVersionView, AppleWizardView } from '@/lib/services/apple-release';
+import type { AppleProductionView, AppleVersionView, AppleWizardView } from '@/lib/services/apple-release';
 import { ActionDialog } from './action-dialog';
 import { AppleDraftForm } from './apple-draft-form';
 import { PHASED_SCHEDULE_TEXT } from './phased';
 
 /**
- * Apple release wizard (screens.md): a "Next version" panel driven by the `pending` stage and a "Live rollout"
- * panel driven by `rollout`, both derived from the fresh release context. Buttons exist only for allowed actions;
- * the services re-check them on fresh data.
+ * Apple production panels (design v2-rework §4.3): a "Next version" panel driven by the `pending` stage (the
+ * one-step send while nothing is in flight; the draft form only for `unresolved`) and a "Live rollout" panel
+ * driven by `rollout`, both derived from the fresh release context. Buttons exist only for allowed actions; the
+ * services re-check them on fresh data.
  */
-export function AppleWizard({ view }: { view: AppleWizardView }) {
+export function AppleWizard({ view: production }: { view: AppleProductionView }) {
+  const view = production.wizard;
   return (
     <div className="space-y-4">
       <Card>
@@ -39,7 +41,7 @@ export function AppleWizard({ view }: { view: AppleWizardView }) {
           }
         />
         <CardBody className="space-y-4">
-          <PendingPanel view={view} />
+          <PendingPanel view={view} production={production} />
         </CardBody>
       </Card>
       <RolloutPanel view={view} />
@@ -58,7 +60,7 @@ function ConsoleLink({ href, label = 'Open in App Store Connect' }: { href: stri
 
 function RefreshLink({ view }: { view: AppleWizardView }) {
   return (
-    <Link href={`/products/${view.productId}/release/apple`} className={buttonClass('secondary', 'sm')} prefetch={false}>
+    <Link href={`/products/${view.productId}/production/apple`} className={buttonClass('secondary', 'sm')} prefetch={false}>
       <RefreshCw className="size-3.5" aria-hidden />
       Refresh
     </Link>
@@ -92,7 +94,7 @@ function versionRows(view: AppleWizardView, v: AppleVersionView): [string, React
   ];
 }
 
-function PendingPanel({ view }: { view: AppleWizardView }) {
+function PendingPanel({ view, production }: { view: AppleWizardView; production: AppleProductionView }) {
   const can = (a: AppleWizardView['allowed'][number]) => view.allowed.includes(a);
   const fields = { storeAppId: view.storeAppId };
   const v = view.version;
@@ -104,30 +106,18 @@ function PendingPanel({ view }: { view: AppleWizardView }) {
     case 'ready_for_review':
       return (
         <>
+          {production.prepared ? (
+            <Alert tone="info">
+              Version {production.prepared.versionString} is prepared but not submitted. Send to review continues from there.
+            </Alert>
+          ) : null}
           {view.pending === 'ready_for_review' ? (
-            <Alert tone="info">A submission draft exists: Submit will reuse it.</Alert>
+            <Alert tone="info">A submission draft exists: Send to review will reuse it.</Alert>
           ) : null}
           {view.pending === 'none' ? (
-            <p className="text-sm text-gray-600">No version in preparation. Saving creates a new version.</p>
+            <p className="text-sm text-gray-600">No version in preparation. Sending creates a new version from the build.</p>
           ) : null}
-          <AppleDraftForm view={view} />
-          {v ? (
-            <div className="border-t border-gray-200 pt-4">
-              <ActionDialog
-                action={submitAppleReviewAction}
-                triggerLabel="Submit for review"
-                triggerVariant="primary"
-                triggerDisabled={!can('submitForReview')}
-                triggerTitle={can('submitForReview') ? undefined : 'Choose a build and save the draft first'}
-                title="Submit for App Review"
-                confirmLabel="Submit"
-                fields={{ ...fields, versionId: v.id }}
-              >
-                <p>This submits the saved version (unsaved form changes are not included):</p>
-                <Summary rows={versionRows(view, v)} />
-              </ActionDialog>
-            </div>
-          ) : null}
+          <AppleSendForm view={production} />
         </>
       );
 

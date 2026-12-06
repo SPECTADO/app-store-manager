@@ -4,6 +4,10 @@ import { describe, expect, it } from 'vitest';
 import { errorResult, idleResult, okResult } from '@/lib/actions/result';
 import { BuildPicker } from '../play/build-picker';
 import { BucketChip } from './bucket-chip';
+import { channelStateMeta, ChannelStateBadge } from './channel-state-badge';
+import { CopyField } from './copy-field';
+import { SelectTable, selectableIds } from './select-table';
+import { SetupHint } from './setup-hint';
 import { ConfirmDialog } from './confirm-dialog';
 import { cn } from './cn';
 import { FormMessage } from './form-message';
@@ -111,5 +115,80 @@ describe('BuildPicker', () => {
     expect(out).toContain('Release 3.3 (330)');
     expect(out).toContain('name="manualVersionCode"');
     expect(html(h(BuildPicker, { options: [], allowManual: false }))).not.toContain('manualVersionCode');
+  });
+});
+
+describe('ChannelStateBadge', () => {
+  it('maps states to label and tone', () => {
+    expect(channelStateMeta('available')).toEqual({ label: 'Available', tone: 'success' });
+    expect(channelStateMeta('rejected').tone).toBe('danger');
+    expect(channelStateMeta('rolling_out').tone).toBe('info');
+    // design v2-rework §3.1: review states are blue, halted / approved / needs action amber, processing gray
+    expect(channelStateMeta('in_review')).toEqual({ label: 'In review', tone: 'info' });
+    expect(channelStateMeta('waiting_for_review').tone).toBe('info');
+    expect(channelStateMeta('halted').tone).toBe('warning');
+    expect(channelStateMeta('approved').tone).toBe('warning');
+    expect(channelStateMeta('needs_action').tone).toBe('warning');
+    expect(channelStateMeta('processing').tone).toBe('neutral');
+  });
+  it('shows a quiet slot as gray Draft', () => {
+    expect(channelStateMeta('in_review', true)).toEqual({ label: 'Draft', tone: 'neutral' });
+    const out = html(h(ChannelStateBadge, { state: 'in_review', quiet: true }));
+    expect(out).toContain('Draft');
+    expect(out).toContain('bg-gray-100');
+  });
+  it('keeps empty gray and Empty even when quiet', () => {
+    expect(channelStateMeta('empty', true)).toEqual({ label: 'Empty', tone: 'neutral' });
+  });
+  it('passes the title through', () => {
+    expect(html(h(ChannelStateBadge, { state: 'halted', title: 'why' }))).toContain('title="why"');
+  });
+});
+
+describe('SelectTable', () => {
+  const rows = [
+    { id: 'b1', cells: ['Build 1'] },
+    { id: 'b2', cells: ['Build 2'], disabledReason: 'Expired' },
+    { id: 'b3', cells: ['Build 3'], warn: 'Used by a group' },
+  ];
+  it('select-all ignores disabled rows', () => {
+    expect(selectableIds(rows)).toEqual(['b1', 'b3']);
+  });
+  it('renders a checkbox per row posting name=<id>, disabled rows disabled, with warn and reason texts', () => {
+    const out = html(h(SelectTable, { name: 'buildId', head: ['Build'], rows, selectable: true }));
+    expect(out).toContain('aria-label="Select all"');
+    expect(out.match(/name="buildId"/g)).toHaveLength(3);
+    expect(out).toContain('value="b3"');
+    expect(out).toMatch(/value="b2"[^>]*disabled|disabled=""[^>]*value="b2"|value="b2"[^>]*title="Expired"[^>]*disabled/);
+    expect(out).toContain('Used by a group');
+    expect(out).toContain('Expired');
+  });
+  it('renders no checkbox column when not selectable', () => {
+    const out = html(h(SelectTable, { name: 'buildId', head: ['Build'], rows, selectable: false }));
+    expect(out).not.toContain('type="checkbox"');
+    expect(out).toContain('Build 1');
+  });
+});
+
+describe('CopyField', () => {
+  it('renders a read-only input with the value and a Copy button', () => {
+    const out = html(h(CopyField, { value: 'https://testflight.apple.com/join/abc', label: 'Public link' }));
+    expect(out).toContain('readOnly=""');
+    expect(out).toContain('value="https://testflight.apple.com/join/abc"');
+    expect(out).toContain('aria-label="Public link"');
+    expect(out).toContain('>Copy<');
+  });
+});
+
+describe('SetupHint', () => {
+  it('renders title, steps and the optional link, neutral not red', () => {
+    const out = html(h(SetupHint, { title: 'Enable user management', steps: ['Open Console', 'Grant access'], href: 'https://x.test', hrefLabel: 'Open Console' }));
+    expect(out).toContain('Enable user management');
+    expect(out).toContain('<li>Open Console</li>');
+    expect(out).toContain('href="https://x.test"');
+    expect(out).not.toContain('red');
+  });
+  it('omits the link without href', () => {
+    expect(html(h(SetupHint, { title: 'T', steps: ['s'] }))).not.toContain('<a ');
   });
 });

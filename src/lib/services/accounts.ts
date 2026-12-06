@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { appStats, products, storeAccounts, storeApps } from '@/db/schema';
 import type { StoreAccountPublic, StoreAccountRow } from '@/db/schema';
 import { GuardError } from '@/lib/actions/result';
-import { withAudit } from '@/lib/audit/audit';
+import { recordAudit, withAudit } from '@/lib/audit/audit';
 import { accountSecretAad, encryptSecret } from '@/lib/crypto/secretbox';
 import { db } from '@/lib/db';
 import type { AccountHealth, Actor, Store } from '@/lib/domain/types';
@@ -14,6 +14,8 @@ import type { AppleCredentials, AppleAppSummary } from '@/lib/stores/apple/types
 import { isStoreError } from '@/lib/stores/errors';
 import type { GoogleCredentials } from '@/lib/stores/google/types';
 import { registry } from '@/lib/stores/registry';
+import { patchAccountHealth } from '@/lib/sync/account-health';
+import { assertAdmin } from './common';
 
 /**
  * Store accounts (screens.md "Store accounts", security.md §2). Secrets are validated, connection-tested on the
@@ -92,11 +94,22 @@ export const bucketIdSchema = z
     message: 'Expected pubsite_prod_rev_<digits> (Play Console › Download reports › Copy Cloud Storage URI)',
   });
 
+// ── Play Developer ID (design v2-rework §4.8) ────────────────────────────────────────────────────────────
+
+/** Optional Developer ID (the number after `/developers/` in a Play Console URL): 5 to 25 digits, or empty = clear. */
+export const developerIdSchema = z
+  .string()
+  .trim()
+  .max(100, 'At most 100 characters')
+  .refine((v) => v === '' || /^\d{5,25}$/.test(v), 'The Developer ID is 5 to 25 digits (the number after /developers/ in a Play Console URL)')
+  .transform((v): string | null => (v === '' ? null : v));
+
 export const createAppleAccountSchema = appleSecretSchema.extend({ label });
 export const createGoogleAccountSchema = z.object({
   label,
   secret: googleSecretSchema,
   gcsBucketId: bucketIdSchema.optional().transform((v) => v ?? null),
+  developerId: developerIdSchema.optional().transform((v) => v ?? null),
 });
 export const accountLabelSchema = label;
 
@@ -106,6 +119,8 @@ export interface GoogleAccountInput {
   secret: GoogleCredentials;
   /** normalised bucket id (bucketIdSchema) or null */
   gcsBucketId?: string | null;
+  /** validated Play Developer ID (developerIdSchema) or null */
+  developerId?: string | null;
 }
 
 // ── Read models ────────────────────────────────────────────────────────────────────────────────────────────
@@ -119,6 +134,7 @@ export const accountPublicColumns = {
   secretUpdatedAt: storeAccounts.secretUpdatedAt,
   health: storeAccounts.health,
   gcsBucketId: storeAccounts.gcsBucketId,
+  developerId: storeAccounts.developerId,
   createdById: storeAccounts.createdById,
   createdAt: storeAccounts.createdAt,
   updatedAt: storeAccounts.updatedAt,
@@ -218,7 +234,7 @@ function writeHealth(accountId: string, update: (h: AccountHealth) => AccountHea
 
 // ── Mutations ──────────────────────────────────────────────────────────────────────────────────────────────
 
-const start = (actor: Actor, action: 'account.create' | 'account.secret_replace' | 'account.rename' | 'account.delete' | 'account.bucket_set', target: string, extra: {
+const start = (actor: Actor, action: 'account.create' | 'account.secret_replace' | 'account.rename' | 'account.delete' | 'account.bucket_set' | 'account.developer_id_set', target: string, extra: {
   store?: Store;
   storeAccountId?: string;
   params?: Record<string, unknown>;
@@ -244,6 +260,7 @@ async function insertAccount(
   payload: string,
   test: () => Promise<void>,
   gcsBucketId: string | null = null,
+  developerId: string | null = null,
 ): Promise<{ id: string }> {
   const id = crypto.randomUUID();
   await withAudit(
@@ -267,6 +284,7 @@ async function insertAccount(
           secretUpdatedAt: now,
           health: { lastOkAt: now.getTime() },
           gcsBucketId: store === 'google' ? gcsBucketId : null,
+          developerId: store === 'google' ? developerId : null,
           createdById: actor.id,
         })
         .run();
@@ -298,6 +316,7 @@ export function createGoogleAccount(actor: Actor, input: GoogleAccountInput): Pr
     input.secret.serviceAccountJson,
     () => registry.googleFromCredentials(input.secret).testConnection(),
     input.gcsBucketId ?? null,
+    input.developerId ?? null,
   );
 }
 
@@ -348,20 +367,29 @@ export async function replaceSecret(actor: Actor, accountId: string, input: Repl
       }
       // secretUpdatedAt keys the adapter cache, so it must strictly increase.
       const updatedAt = new Date(Math.max(Date.now(), account.secretUpdatedAt.getTime() + 1));
-      const { lastError, ...rest } = account.health;
-      const health: AccountHealth = lastError && HEALTH_ERROR_KINDS.has(lastError.kind) ? rest : account.health;
-      db()
-        .update(storeAccounts)
-        .set({
-          secretEnc: encryptSecret(payload, accountSecretAad(account.id)),
-          secretUpdatedAt: updatedAt,
-          updatedAt,
-          health,
-          keyIdentity,
-          ...(issuerId ? { issuerId } : {}),
-        })
-        .where(eq(storeAccounts.id, account.id))
-        .run();
+      // one transaction: the new secret and a health without the old key's `usersAccess` (a new key may have another
+      // role) and without a credential error
+      db().transaction((tx) => {
+        tx.update(storeAccounts)
+          .set({
+            secretEnc: encryptSecret(payload, accountSecretAad(account.id)),
+            secretUpdatedAt: updatedAt,
+            updatedAt,
+            keyIdentity,
+            ...(issuerId ? { issuerId } : {}),
+          })
+          .where(eq(storeAccounts.id, account.id))
+          .run();
+        patchAccountHealth(
+          account.id,
+          (h) => {
+            const { lastError, ...rest } = h;
+            delete rest.usersAccess;
+            return lastError && !HEALTH_ERROR_KINDS.has(lastError.kind) ? { ...rest, lastError } : rest;
+          },
+          tx,
+        );
+      });
       // a new key may unblock the stats setup: the admin can verify with "Refresh stats" at once
       clearStatsThrottle(account.id);
     },
@@ -407,6 +435,41 @@ export async function setBucketId(actor: Actor, accountId: string, raw: string):
     },
   );
   return { bucketId: to };
+}
+
+/**
+ * Sets or clears the Play Developer ID of a Google account (design v2-rework §4.8), audited
+ * `account.developer_id_set` `{ from, to }` through `recordAudit`. Administrators only, checked here first.
+ * `raw` is validated (developerIdSchema); empty clears. Not a secret (ADR-0025).
+ */
+export async function setDeveloperId(actor: Actor, accountId: string, raw: string): Promise<void> {
+  assertAdmin(actor);
+  const parsed = developerIdSchema.safeParse(raw);
+  if (!parsed.success) throw parsed.error;
+  const to = parsed.data;
+  const account = loadAccountRow(accountId);
+  if (account.store !== 'google') throw new GuardError('Only Google accounts have a Developer ID');
+  db().transaction((tx) => {
+    tx.update(storeAccounts).set({ developerId: to, updatedAt: new Date() }).where(eq(storeAccounts.id, account.id)).run();
+    // the stored "no access" verdict may rest on a missing or wrong id
+    patchAccountHealth(
+      account.id,
+      (h) => {
+        const rest = { ...h };
+        delete rest.usersAccess;
+        return rest;
+      },
+      tx,
+    );
+  });
+  recordAudit(
+    start(actor, 'account.developer_id_set', `${account.label} · Developer ID`, {
+      store: account.store,
+      storeAccountId: account.id,
+      params: { from: account.developerId ?? null, to },
+    }),
+    { outcome: 'ok' },
+  );
 }
 
 export async function renameAccount(actor: Actor, accountId: string, newLabel: string): Promise<void> {

@@ -15,9 +15,9 @@ export default async function AuditPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  await requireUser();
+  const user = await requireUser();
   const filter = parseAuditFilter(await searchParams);
-  const { rows, nextBefore } = queryAudit(filter);
+  const { rows, nextBefore } = queryAudit(filter, user);
   const base = new URLSearchParams();
   for (const key of ['product', 'user', 'prefix', 'outcome'] as const) {
     const v = filter[key];
@@ -30,7 +30,7 @@ export default async function AuditPage({
     <div className="space-y-4">
       <h1 className="text-xl font-semibold">Audit log</h1>
       <Card className="p-4">
-        <AuditFilters filter={filter} options={auditFilterOptions()} />
+        <AuditFilters filter={filter} options={auditFilterOptions(user)} />
       </Card>
       {rows.length === 0 ? (
         <EmptyState title={filtered || filter.before ? 'No entries match' : 'Nothing recorded yet'}>

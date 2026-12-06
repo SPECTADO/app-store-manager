@@ -1,9 +1,56 @@
 {
   "data": [
-    { "type": "betaGroups", "id": "bg-team", "attributes": { "name": "Team", "createdDate": "2025-01-01T00:00:00Z", "isInternalGroup": true, "hasAccessToAllBuilds": true, "publicLinkEnabled": null, "publicLinkId": null, "publicLinkLimitEnabled": null, "publicLinkLimit": null, "publicLink": null, "feedbackEnabled": true } },
-    { "type": "betaGroups", "id": "bg-qa", "attributes": { "name": "QA", "createdDate": "2025-01-01T00:00:00Z", "isInternalGroup": true, "hasAccessToAllBuilds": false, "publicLinkEnabled": null, "publicLink": null } },
-    { "type": "betaGroups", "id": "bg-public", "attributes": { "name": "Public Beta", "createdDate": "2025-02-01T00:00:00Z", "isInternalGroup": false, "hasAccessToAllBuilds": false, "publicLinkEnabled": true, "publicLink": "https://testflight.apple.com/join/AbCdEf12" } }
+    {
+      "type": "betaGroups",
+      "id": "bg-team",
+      "attributes": {
+        "name": "Team",
+        "createdDate": "2025-01-01T00:00:00Z",
+        "isInternalGroup": true,
+        "hasAccessToAllBuilds": true,
+        "publicLinkEnabled": null,
+        "publicLinkId": null,
+        "publicLinkLimitEnabled": null,
+        "publicLinkLimit": null,
+        "publicLink": null,
+        "feedbackEnabled": true
+      }
+    },
+    {
+      "type": "betaGroups",
+      "id": "bg-qa",
+      "attributes": {
+        "name": "QA",
+        "createdDate": "2025-01-01T00:00:00Z",
+        "isInternalGroup": true,
+        "hasAccessToAllBuilds": false,
+        "publicLinkEnabled": null,
+        "publicLink": null
+      }
+    },
+    {
+      "type": "betaGroups",
+      "id": "bg-public",
+      "attributes": {
+        "name": "Public Beta",
+        "createdDate": "2025-02-01T00:00:00Z",
+        "isInternalGroup": false,
+        "hasAccessToAllBuilds": false,
+        "publicLinkEnabled": true,
+        "publicLink": "https://testflight.apple.com/join/AbCdEf12",
+        "publicLinkId": "AbCdEf12",
+        "publicLinkLimitEnabled": true,
+        "publicLinkLimit": 500
+      }
+    }
   ],
-  "links": { "self": "https://api.appstoreconnect.apple.com/v1/apps/1000000001/betaGroups?limit=200" },
-  "meta": { "paging": { "total": 3, "limit": 200 } }
+  "links": {
+    "self": "https://api.appstoreconnect.apple.com/v1/apps/1000000001/betaGroups?limit=200"
+  },
+  "meta": {
+    "paging": {
+      "total": 3,
+      "limit": 200
+    }
+  }
 }

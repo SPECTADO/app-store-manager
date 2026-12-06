@@ -7,6 +7,7 @@ import { accountSecretAad, encryptSecret } from '@/lib/crypto/secretbox';
 import type { AppDb } from '@/lib/db';
 import type { Actor } from '@/lib/domain/types';
 import { StoreError } from '@/lib/stores/errors';
+import { createMockAppleStore } from '@/lib/stores/mock/apple';
 import { mockCredentials } from '@/lib/stores/mock/credentials';
 import { FIXTURE_IDS, type MockWorld, seedFixture } from '@/lib/stores/mock/fixture';
 import { createMockWorld, injectFault } from '@/lib/stores/mock/world';
@@ -17,13 +18,16 @@ import { type FakeClock, createFakeClock } from '@/test/fake-clock';
 import {
   buildAppleWizardView,
   cancelAppleReview,
+  describeAppleSend,
   findAppleReleaseApp,
+  getAppleProduction,
   getAppleWizard,
   nextPatch,
   releaseAppleVersion,
   removeAppleSubmissionItem,
   resubmitAppleReview,
   saveAppleDraft,
+  sendAppleBuildToReview,
   setApplePhasedArmed,
   setApplePhasedState,
   submitAppleReview,
@@ -91,14 +95,14 @@ describe('wizard view (fresh release context)', () => {
       whatsNewEnabled: true,
       draft: { versionString: '3.3.1', releaseType: 'MANUAL', buildId: 'b-t-420', whatsNew: '', phased: false },
     });
-    expect(v.allowed).toEqual(['saveDraft', 'submitForReview', 'pausePhased', 'completePhased']);
+    expect(v.allowed).toEqual(['saveDraft', 'submitForReview', 'sendToReview', 'pausePhased', 'completePhased']);
     expect(v.builds.map((b) => b.label)).toEqual(['3.3.1 (420)', '3.3.0 (415)', '3.2.0 (400)']);
   });
 
   it('Acme Kiosk: first version, no build yet → whatsNew disabled and no submit', async () => {
     const v = await getAppleWizard(addApp('apple', FIXTURE_IDS.apple.kiosk, 'Kiosk').id);
     expect(v).toMatchObject({ pending: 'draft', whatsNewEnabled: false, draft: { buildId: 'b-k-1' } });
-    expect(v.allowed).toEqual(['saveDraft']);
+    expect(v.allowed).toEqual(['saveDraft', 'sendToReview']);
   });
 
   it('Acme Scanner: awaiting_release with phased armed → release or disarm', async () => {
@@ -160,7 +164,7 @@ describe('version string suggestion', () => {
     const c2 = ctx([aBuild({ id: 'b2', marketingVersion: '2.0.0', audience: 'APP_STORE_ELIGIBLE' })]);
     expect(suggestVersionString(c2, deriveAppleStage(c2))).toBe('2.0.1');
     const view = buildAppleWizardView(c1, { storeAppId: 's', productId: 'p', productName: 'P', appName: 'A', appId: '1' });
-    expect(view).toMatchObject({ pending: 'none', allowed: ['saveDraft'], draft: { versionString: '2.1.0', buildId: 'b1' } });
+    expect(view).toMatchObject({ pending: 'none', allowed: ['saveDraft', 'sendToReview'], draft: { versionString: '2.1.0', buildId: 'b1' } });
   });
 });
 
@@ -184,7 +188,10 @@ describe('saveDraft', () => {
 
   it('is re-runnable after a partial failure: the second run executes only the remaining steps', async () => {
     const app = addApp('apple', FIXTURE_IDS.apple.tickets, 'Tickets');
-    const input = { versionString: '3.4.0', releaseType: 'AFTER_APPROVAL' as const, buildId: 'b-t-415', whatsNew: 'New', phased: true };
+    // Version train (design v2-rework §2.5): the replacement build is on the draft's own train, 3.3.1.
+    const tickets = world.apple[FIXTURE_IDS.apple.tickets]!;
+    tickets.builds.push({ ...tickets.builds.find((b) => b.id === 'b-t-420')!, id: 'b-t-421', number: '421' });
+    const input = { versionString: '3.3.1', releaseType: 'AFTER_APPROVAL' as const, buildId: 'b-t-421', whatsNew: 'New', phased: true };
     injectFault(world, { op: 'setWhatsNew.locale', kind: 'transient' });
     await expect(saveAppleDraft(actor, app.id, input)).rejects.toBeInstanceOf(StoreError);
     expect(lastAudit()).toMatchObject({
@@ -196,7 +203,7 @@ describe('saveDraft', () => {
     expect(rerun.steps).toEqual(['setWhatsNew', 'enablePhasedRelease']);
     expect(calls('updateVersion')).toBe(1);
     const v = await getAppleWizard(app.id);
-    expect(v.version).toMatchObject({ versionString: '3.4.0', releaseType: 'AFTER_APPROVAL', build: { id: 'b-t-415' }, phased: { state: 'INACTIVE' } });
+    expect(v.version).toMatchObject({ versionString: '3.3.1', releaseType: 'AFTER_APPROVAL', build: { id: 'b-t-421' }, phased: { state: 'INACTIVE' } });
   });
 
   it('first version: whatsNew is skipped, not sent', async () => {
@@ -259,7 +266,7 @@ describe('mock walk: save → submit → approve → release → phased pause / 
     await setApplePhasedState(actor, app.id, phasedId, 'COMPLETE', '3.3.1');
     v = await getAppleWizard(app.id);
     expect(v.rollout).toBe('COMPLETE');
-    expect(v.allowed).toEqual(['saveDraft']);
+    expect(v.allowed).toEqual(['saveDraft', 'sendToReview']);
 
     const ok = audit().filter((r) => r.outcome === 'ok').map((r) => [r.action, (r.params as { op?: string }).op ?? null]);
     expect(ok).toEqual([
@@ -384,5 +391,243 @@ describe('phased release arming while awaiting release', () => {
     v = await getAppleWizard(app.id);
     expect(v.version?.phased?.state).toBe('INACTIVE');
     expect(audit().filter((r) => r.outcome === 'ok').map((r) => (r.params as { op: string }).op)).toEqual(['disable', 'enable']);
+  });
+});
+
+// ── One-step send (design v2-rework §4.3) ───────────────────────────────────────────────────────────────────
+
+const WRITE_OPS = ['createVersion', 'updateVersion', 'setVersionBuild', 'setWhatsNew', 'enablePhasedRelease', 'disablePhasedRelease', 'submitForReview'];
+const writes = () => WRITE_OPS.reduce((n, op) => n + calls(op), 0);
+const send = (over: Partial<Parameters<typeof sendAppleBuildToReview>[2]> = {}) => ({
+  buildId: 'b-t-420',
+  releaseType: 'MANUAL' as const,
+  phased: false,
+  ...over,
+});
+const sendRows = () => audit().filter((r) => r.action === 'apple.release.send');
+const tickets = () => world.apple[FIXTURE_IDS.apple.tickets]!;
+
+/** A VALID build of the given train, cloned from build 420 (the fixture's 430 is still processing). */
+function addBuild(id: string, number: string, marketingVersion: string): void {
+  tickets().builds.push({ ...tickets().builds.find((b) => b.id === 'b-t-420')!, id, number, marketingVersion, uploadedDate: '2025-10-11T08:00:00Z' });
+}
+/** The draft 3.3.1 without its build: it can then be renamed to the train of a new build. */
+function detachDraftBuild(): void {
+  tickets().versions.find((v) => v.id === 'asv-t-331')!.build = null;
+}
+
+describe('sendAppleBuildToReview', () => {
+  it('Tickets: replaces the draft build within its train, sets What’s New and phased, submits: one audit row', async () => {
+    const app = addApp('apple', FIXTURE_IDS.apple.tickets, 'Tickets');
+    addBuild('b-t-421', '421', '3.3.1');
+    const r = await sendAppleBuildToReview(actor, app.id, send({ buildId: 'b-t-421', phased: true, whatsNew: 'Fixes' }));
+    expect(r).toMatchObject({ versionId: 'asv-t-331', reused: false });
+    expect(r.steps).toEqual(['Replace build 420 with 421', "Set What's New in every locale", 'Enable the phased release', 'Submit for review']);
+    expect(audit()).toHaveLength(1);
+    expect(lastAudit()).toMatchObject({
+      action: 'apple.release.send',
+      outcome: 'ok',
+      target: 'Tickets · App Store ← 3.3.1 (421)',
+      params: {
+        versionId: 'asv-t-331',
+        versionString: '3.3.1',
+        buildId: 'b-t-421',
+        buildNumber: '421',
+        releaseType: 'MANUAL',
+        phased: true,
+        steps: ['setVersionBuild', 'setWhatsNew', 'enablePhasedRelease', 'submit'],
+      },
+      progress: { versionId: 'asv-t-331', submissionId: r.submissionId, reused: false },
+    });
+    expect(lastAudit()?.params).not.toHaveProperty('submissionId');
+    expect(lastAudit()?.params).not.toHaveProperty('reused');
+    expect((await getAppleWizard(app.id)).pending).toBe('in_review');
+  });
+
+  it('the draft already holds the build: only the submit is left', async () => {
+    const app = addApp('apple', FIXTURE_IDS.apple.tickets, 'Tickets');
+    const r = await sendAppleBuildToReview(actor, app.id, send());
+    expect(r.steps).toEqual(['Submit for review']);
+    expect(lastAudit()?.params).toMatchObject({ versionString: '3.3.1', steps: ['submit'] });
+  });
+
+  it('renames a draft without a build to the build’s train and attaches the build', async () => {
+    const app = addApp('apple', FIXTURE_IDS.apple.tickets, 'Tickets');
+    detachDraftBuild();
+    addBuild('b-t-431', '431', '3.4.0');
+    const r = await sendAppleBuildToReview(actor, app.id, send({ buildId: 'b-t-431' }));
+    expect(r.steps).toEqual(['Rename version 3.3.1 to 3.4.0', 'Attach build 431', 'Submit for review']);
+    expect(tickets().versions.find((v) => v.id === 'asv-t-331')).toMatchObject({ versionString: '3.4.0', build: { id: 'b-t-431' } });
+  });
+
+  it('creates a version when none is in preparation; params carry no versionId', async () => {
+    const app = addApp('apple', FIXTURE_IDS.apple.tickets, 'Tickets');
+    addBuild('b-t-431', '431', '3.4.0');
+    tickets().versions = tickets().versions.filter((v) => v.id !== 'asv-t-331');
+    const r = await sendAppleBuildToReview(actor, app.id, send({ buildId: 'b-t-431' }));
+    expect(r.steps).toEqual(['Create version 3.4.0 with build 431', 'Submit for review']);
+    expect(lastAudit()?.params).not.toHaveProperty('versionId');
+    expect(lastAudit()?.params).toMatchObject({ steps: ['createVersion', 'submit'] });
+    expect(lastAudit()?.progress).toMatchObject({ versionId: r.versionId });
+    expect(tickets().versions.find((v) => v.id === r.versionId)).toMatchObject({ versionString: '3.4.0', build: { id: 'b-t-431' } });
+  });
+
+  it('every predictable refusal comes before the first write (one guard audit row each)', async () => {
+    const app = addApp('apple', FIXTURE_IDS.apple.tickets, 'Tickets');
+    tickets().builds.push({ ...tickets().builds.find((b) => b.id === 'b-t-420')!, id: 'b-t-nover', number: '999', marketingVersion: null });
+    // ineligible builds and the version mismatch: 3.3.1 holds build 420 and cannot be renamed to 3.3.0
+    for (const [buildId, text] of [
+      ['nope', 'not found'],
+      ['b-t-430', 'Still processing'],
+      ['b-t-418', 'Internal-only build'],
+      ['b-t-360', 'Expired'],
+      ['b-t-400', 'Used by version 3.2.0'],
+      ['b-t-nover', 'reports no version'],
+      ['b-t-415', 'cannot be renamed to 3.3.0'],
+    ] as const) {
+      await expect(sendAppleBuildToReview(actor, app.id, send({ buildId }))).rejects.toThrow(text);
+    }
+    expect(writes()).toBe(0);
+
+    // a version-holding submission in review for another version (submitRefusal)
+    tickets().submissions.push({ id: 'rs-x', state: 'WAITING_FOR_REVIEW', versionId: 'asv-t-320', items: [{ id: 'rsi-x', state: 'WAITING_FOR_REVIEW', versionId: 'asv-t-320' }] });
+    await expect(sendAppleBuildToReview(actor, app.id, send())).rejects.toThrow('Already in review');
+    expect(writes()).toBe(0);
+    tickets().submissions.pop();
+
+    // a READY_FOR_REVIEW draft that holds the version and a non-version item (chooseDraft)
+    tickets().submissions.push({
+      id: 'rs-y',
+      state: 'READY_FOR_REVIEW',
+      versionId: 'asv-t-331',
+      items: [
+        { id: 'rsi-y1', state: 'READY_FOR_REVIEW', versionId: 'asv-t-331' },
+        { id: 'rsi-y2', state: 'READY_FOR_REVIEW', versionId: null },
+      ],
+    });
+    await expect(sendAppleBuildToReview(actor, app.id, send())).rejects.toThrow('not an app version');
+    expect(writes()).toBe(0);
+
+    expect(audit().map((r) => [r.action, r.outcome, r.errorKind])).toEqual(Array(9).fill(['apple.release.send', 'error', 'guard']));
+  });
+
+  it('refuses at a stage that cannot send (approved, unresolved) before any write', async () => {
+    const scanner = addApp('apple', FIXTURE_IDS.apple.scanner, 'Scanner');
+    await expect(sendAppleBuildToReview(actor, scanner.id, send({ buildId: 'x' }))).rejects.toThrow('is approved: release it first');
+    const wallet = addApp('apple', FIXTURE_IDS.apple.wallet, 'Wallet');
+    await expect(sendAppleBuildToReview(actor, wallet.id, send({ buildId: 'x' }))).rejects.toThrow('Resolve the rejected items first');
+    expect(writes()).toBe(0);
+    expect(audit().map((r) => r.errorKind)).toEqual(['guard', 'guard']);
+  });
+
+  it('refuses a Google app and an unknown app', async () => {
+    const g = addApp('google', FIXTURE_IDS.google.tickets, 'G');
+    await expect(sendAppleBuildToReview(actor, g.id, send())).rejects.toBeInstanceOf(GuardError);
+    await expect(sendAppleBuildToReview(actor, 'nope', send())).rejects.toBeInstanceOf(GuardError);
+    expect(writes()).toBe(0);
+  });
+
+  it('a submit fault keeps the draft-step record in the audit progress and marks failedStep submit; resume reuses the draft submission', async () => {
+    const app = addApp('apple', FIXTURE_IDS.apple.tickets, 'Tickets');
+    detachDraftBuild();
+    addBuild('b-t-431', '431', '3.4.0');
+    const input = send({ buildId: 'b-t-431' });
+    injectFault(world, { op: 'submitForReview.submit', kind: 'transient' });
+    await expect(sendAppleBuildToReview(actor, app.id, input)).rejects.toBeInstanceOf(StoreError);
+    const row = lastAudit();
+    expect(row).toMatchObject({
+      outcome: 'error',
+      errorKind: 'transient',
+      progress: {
+        planned: ['updateVersion', 'setVersionBuild'],
+        done: ['updateVersion', 'setVersionBuild'],
+        versionId: 'asv-t-331',
+        failedStep: 'submit',
+        submit: { itemCreated: true },
+      },
+    });
+    const submissionId = (row?.progress as { submissionId?: string }).submissionId;
+    expect(submissionId).toEqual(expect.any(String));
+    const retry = await sendAppleBuildToReview(actor, app.id, input);
+    expect(retry).toMatchObject({ reused: true, submissionId, steps: ['Submit for review'] });
+  });
+
+  it.each([
+    'updateVersion',
+    'setVersionBuild',
+    'setWhatsNew.locale',
+    'enablePhasedRelease',
+    'submitForReview.create',
+    'submitForReview.addItem',
+    'submitForReview.submit',
+  ])('resumes after an injected fault in %s: the second call finishes with one submission', async (op) => {
+    const app = addApp('apple', FIXTURE_IDS.apple.tickets, 'Tickets');
+    detachDraftBuild();
+    addBuild('b-t-431', '431', '3.4.0');
+    const input = send({ buildId: 'b-t-431', phased: true, whatsNew: 'Fixes' });
+    injectFault(world, { op, kind: 'transient' });
+    await expect(sendAppleBuildToReview(actor, app.id, input)).rejects.toBeInstanceOf(StoreError);
+    expect(lastAudit()).toMatchObject({ action: 'apple.release.send', outcome: 'error', errorKind: 'transient' });
+    const rerun = await sendAppleBuildToReview(actor, app.id, input);
+    expect(rerun.steps.at(-1)).toBe('Submit for review');
+    expect(sendRows().map((r) => r.outcome)).toEqual(['error', 'ok']);
+    expect(tickets().submissions.filter((s) => s.state === 'WAITING_FOR_REVIEW')).toHaveLength(1);
+    expect(tickets().versions.find((v) => v.id === 'asv-t-331')).toMatchObject({
+      versionString: '3.4.0',
+      build: { id: 'b-t-431' },
+      state: 'WAITING_FOR_REVIEW',
+    });
+    expect((await getAppleWizard(app.id)).pending).toBe('in_review');
+  });
+});
+
+describe('describeAppleSend', () => {
+  it('lists the steps without any write and throws GuardError on a refusal', async () => {
+    const store = createMockAppleStore({ credentials: { keyId: 'MOCK000001' }, world });
+    addBuild('b-t-421', '421', '3.3.1');
+    const context = await store.getReleaseContext(FIXTURE_IDS.apple.tickets);
+    expect(describeAppleSend(context, send())).toEqual(['Submit for review']);
+    expect(describeAppleSend(context, send({ buildId: 'b-t-421', phased: true }))).toEqual([
+      'Replace build 420 with 421',
+      'Enable the phased release',
+      'Submit for review',
+    ]);
+    expect(() => describeAppleSend(context, send({ buildId: 'b-t-400' }))).toThrow(GuardError);
+    expect(writes()).toBe(0);
+  });
+});
+
+describe('getAppleProduction', () => {
+  it('Tickets: live state from the version slot, builds with reasons, the prepared note', async () => {
+    const app = addApp('apple', FIXTURE_IDS.apple.tickets, 'Tickets');
+    addBuild('b-t-421', '421', '3.3.1');
+    const v = await getAppleProduction(app.id);
+    expect(v.live).toMatchObject({
+      versionString: '3.2.0',
+      state: 'rolling_out',
+      build: { number: '400', processingState: 'VALID' },
+      phased: { state: 'ACTIVE', day: 3 },
+    });
+    expect(v.live?.build?.uploadedDate).toEqual(expect.any(String));
+    expect(v.sendRefusal).toBeNull();
+    expect(v.prepared).toEqual({ versionString: '3.3.1', buildNumber: '420' });
+    expect(v.send.buildId).toBe('b-t-420');
+    const byId = Object.fromEntries(v.builds.map((b) => [b.id, b]));
+    expect(byId['b-t-420']).toMatchObject({ ineligible: null, steps: ['Submit for review'] });
+    expect(byId['b-t-421']).toMatchObject({ ineligible: null, steps: ['Replace build 420 with 421', 'Submit for review'] });
+    expect(byId['b-t-430']?.ineligible).toBe('Still processing');
+    expect(byId['b-t-400']?.ineligible).toBe('Used by version 3.2.0');
+    expect(byId['b-t-415']?.ineligible).toContain('cannot be renamed to 3.3.0');
+    expect(byId['b-t-415']?.steps).toBeNull();
+  });
+
+  it('a stage that cannot send marks every build with the stage reason', async () => {
+    const v = await getAppleProduction(addApp('apple', FIXTURE_IDS.apple.scanner, 'Scanner').id);
+    expect(v.sendRefusal).toContain('is approved: release it first');
+    expect(v.builds.every((b) => b.ineligible !== null)).toBe(true);
+  });
+
+  it('refuses a Google app', async () => {
+    await expect(getAppleProduction(addApp('google', FIXTURE_IDS.google.tickets, 'G').id)).rejects.toBeInstanceOf(GuardError);
   });
 });

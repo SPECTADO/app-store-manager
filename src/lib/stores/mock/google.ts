@@ -5,6 +5,7 @@ import type { GoogleStore } from '@/lib/stores/google/interface';
 import { type PlanContext, planTrackUpdate, releaseKey } from '@/lib/stores/google/plan-track-update';
 import type {
   GoogleAppState,
+  PlayBuildInventory,
   PlayCommitResult,
   PlayReleaseContext,
   PlayReleaseSummary,
@@ -15,6 +16,7 @@ import type {
 } from '@/lib/stores/google/types';
 import { MOCK_BAD_GOOGLE_EMAIL_PREFIX, type MockGoogleApp, type MockWorld } from './fixture';
 import { createMockGoogleStatsMethods } from './google-stats';
+import { createMockGoogleUserMethods } from './google-users';
 import { mockIconRead } from './icon';
 import { applyDue, schedulePlayReview, unschedule } from './transitions';
 import {
@@ -154,7 +156,7 @@ export function createMockGoogleStore(opts: MockGoogleOptions): GoogleStore {
         const plan = planTrackUpdate(clone(track.releases), intent, ctx);
         await edit.call('tracks.update');
         await edit.call('validate');
-        const unknown = plan.releases.flatMap((r) => r.versionCodes).find((vc) => !edit.app.bundles.includes(vc));
+        const unknown = plan.releases.flatMap((r) => r.versionCodes).find((vc) => !edit.app.bundles.includes(vc) && !edit.app.apks.includes(vc));
         if (unknown) {
           throw fail(op, 'validation', `Version code ${unknown} has not been uploaded`, { code: 'INVALID_ARGUMENT', httpStatus: 400 });
         }
@@ -176,6 +178,7 @@ export function createMockGoogleStore(opts: MockGoogleOptions): GoogleStore {
 
   return {
     ...createMockGoogleStatsMethods(begin),
+    ...createMockGoogleUserMethods(begin),
 
     async testConnection() {
       begin('testConnection', []);
@@ -221,14 +224,33 @@ export function createMockGoogleStore(opts: MockGoogleOptions): GoogleStore {
       return editSession(w, pkg, op, async (edit) => {
         await edit.call('tracks.list');
         await edit.call('bundles.list');
+        await edit.call('apks.list');
         await edit.call('listings.list');
         await edit.call('details.get');
         return {
           tracks: clone(edit.app.tracks),
           bundles: edit.app.bundles.map((versionCode) => ({ versionCode, sha256: sha256(`${pkg}:${versionCode}`) })),
+          apks: edit.app.apks.map((versionCode) => ({ versionCode, sha256: sha256(`${pkg}:apk:${versionCode}`) })),
           languages: [...edit.app.languages],
           defaultLanguage: edit.app.languages[0] ?? null,
           productionSummaries: clone(edit.app.summaries.production ?? []),
+        };
+      });
+    },
+
+    async listBuilds(pkg): Promise<PlayBuildInventory> {
+      const op = 'listBuilds';
+      const w = begin(op, [pkg]);
+      return editSession(w, pkg, op, async (edit) => {
+        await edit.call('bundles.list');
+        await edit.call('apks.list');
+        await edit.call('tracks.list');
+        return {
+          artifacts: [
+            ...edit.app.bundles.map((versionCode) => ({ versionCode, type: 'bundle' as const, sha256: sha256(`${pkg}:${versionCode}`) })),
+            ...edit.app.apks.map((versionCode) => ({ versionCode, type: 'apk' as const, sha256: sha256(`${pkg}:apk:${versionCode}`) })),
+          ],
+          tracks: clone(edit.app.tracks),
         };
       });
     },
@@ -254,7 +276,7 @@ export function createMockGoogleStore(opts: MockGoogleOptions): GoogleStore {
 }
 
 function candidates(app: MockGoogleApp): string[] {
-  return [...new Set([...app.bundles, ...app.tracks.flatMap((t) => t.releases.flatMap((r) => r.versionCodes))])];
+  return [...new Set([...app.bundles, ...app.apks, ...app.tracks.flatMap((t) => t.releases.flatMap((r) => r.versionCodes))])];
 }
 
 function sha256(s: string): string {

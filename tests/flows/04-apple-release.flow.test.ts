@@ -6,11 +6,14 @@ import {
   getAppleWizard,
   releaseAppleVersion,
   saveAppleDraft,
+  sendAppleBuildToReview,
   setApplePhasedState,
   submitAppleReview,
 } from '@/lib/services/apple-release';
 import { getDashboard } from '@/lib/services/queries';
+import { StoreError } from '@/lib/stores/errors';
 import { FIXTURE_IDS } from '@/lib/stores/mock/fixture';
+import { injectFault } from '@/lib/stores/mock/world';
 import { insertAdmin, insertMember } from '@/test/actors';
 import {
   type Flow,
@@ -18,6 +21,7 @@ import {
   advanceReviews,
   auditSince,
   connectAccounts,
+  entriesOf,
   linkProduct,
   startFlow,
   storeCalls,
@@ -38,6 +42,10 @@ beforeEach(async () => {
 });
 
 const id = () => tickets.apple?.id ?? '';
+const productionRow = () =>
+  getDashboard(flow.clock.now())
+    .find((r) => r.name === 'Tickets')
+    ?.apple?.channels.find((c) => c.key === 'apple:production');
 const stage = async () => (await getAppleWizard(id())).pending;
 
 describe('flow 4: Apple release', () => {
@@ -65,9 +73,9 @@ describe('flow 4: Apple release', () => {
     expect(await stage()).toBe('draft');
     const second = await submitAppleReview(member, id(), 'asv-t-331');
     expect(second.reused).toBe(false);
-    expect(getDashboard(flow.clock.now()).find((r) => r.name === 'Tickets')?.apple?.pendingReview.map((e) => e.version)).toEqual([
-      '3.3.1',
-    ]);
+    // the production row keeps showing the 3.2.0 phased rollout (row rule 1, §3.1); the pending version is an entry
+    expect(productionRow()).toMatchObject({ current: { version: '3.1.4' }, next: { version: '3.2.0', state: 'rolling_out' } });
+    expect(entriesOf(flow.database, id(), 'pending_review').map((e) => e.version)).toEqual(['3.3.1']);
 
     advanceReviews(flow, 2); // in review, then approved (MANUAL release)
     expect(await stage()).toBe('awaiting_release');
@@ -89,9 +97,7 @@ describe('flow 4: Apple release', () => {
     await setApplePhasedState(member, id(), phasedId, 'COMPLETE', '3.3.1');
     expect((await getAppleWizard(id())).rollout).toBe('COMPLETE');
 
-    const cell = getDashboard(flow.clock.now()).find((r) => r.name === 'Tickets')?.apple;
-    expect(cell?.live.map((e) => [e.version, e.liveRole])).toEqual([['3.3.1', 'current']]);
-    expect(cell?.pendingReview).toEqual([]);
+    expect(productionRow()).toMatchObject({ state: 'available', current: { version: '3.3.1', state: 'available' }, next: null });
 
     // one audit row per step: ok for every action, error/guard for the two refusals
     const rows = auditSince(flow.database, setupRows).map((r) => [
@@ -113,5 +119,51 @@ describe('flow 4: Apple release', () => {
       ['apple.release.phased_set', 'ok', null, 'COMPLETE'],
     ]);
     expect(auditSince(flow.database, setupRows).every((r) => r.userId === member.id && r.finishedAt !== null)).toBe(true);
+  });
+
+  it('one-step send: creates the version, attaches the build, submits, one ok audit row', async () => {
+    const app = flow.world.apple[FIXTURE_IDS.apple.tickets];
+    // no version in preparation: the send creates one in the train of the picked build
+    if (app) app.versions = app.versions.filter((v) => v.id !== 'asv-t-331');
+    const build = app?.builds.find((b) => b.id === 'b-t-420');
+    if (app && build) app.builds.push({ ...build, id: 'b-t-431', number: '431', marketingVersion: '3.4.0' });
+
+    const r = await sendAppleBuildToReview(member, id(), { buildId: 'b-t-431', releaseType: 'MANUAL', phased: false });
+    expect(r.reused).toBe(false);
+    expect(r.steps).toEqual(['Create version 3.4.0 with build 431', 'Submit for review']);
+    expect(await stage()).toBe('in_review');
+    expect(app?.versions.find((v) => v.id === r.versionId)).toMatchObject({ versionString: '3.4.0', build: { id: 'b-t-431' } });
+    expect(entriesOf(flow.database, id(), 'pending_review').map((e) => e.version)).toEqual(['3.4.0']);
+
+    const rows = auditSince(flow.database, setupRows);
+    expect(rows).toMatchObject([
+      { action: 'apple.release.send', outcome: 'ok', userId: member.id, target: 'Tickets · App Store ← 3.4.0 (431)' },
+    ]);
+    expect(rows[0]?.progress).toMatchObject({ versionId: r.versionId, submissionId: r.submissionId });
+  });
+
+  it('one-step send: a fault after createVersion is resumed by the second call with the remaining steps only', async () => {
+    const app = flow.world.apple[FIXTURE_IDS.apple.tickets];
+    if (app) app.versions = app.versions.filter((v) => v.id !== 'asv-t-331');
+    const build = app?.builds.find((b) => b.id === 'b-t-420');
+    if (app && build) app.builds.push({ ...build, id: 'b-t-431', number: '431', marketingVersion: '3.4.0' });
+    const input = { buildId: 'b-t-431', releaseType: 'MANUAL' as const, phased: true };
+
+    injectFault(flow.world, { op: 'enablePhasedRelease', kind: 'transient' });
+    await expect(sendAppleBuildToReview(member, id(), input)).rejects.toBeInstanceOf(StoreError);
+    const failed = auditSince(flow.database, setupRows);
+    expect(failed).toMatchObject([{ action: 'apple.release.send', outcome: 'error', errorKind: 'transient' }]);
+    expect(failed[0]?.progress).toMatchObject({ planned: ['createVersion', 'enablePhasedRelease'], done: ['createVersion'] });
+    expect(storeCalls(flow.world, 'apple', 'submitForReview')).toBe(0);
+    expect(await stage()).toBe('draft');
+
+    const resumed = await sendAppleBuildToReview(member, id(), input);
+    expect(resumed.steps).toEqual(['Enable the phased release', 'Submit for review']);
+    expect(storeCalls(flow.world, 'apple', 'createVersion')).toBe(1);
+    expect(await stage()).toBe('in_review');
+    expect(auditSince(flow.database, setupRows).map((r) => [r.action, r.outcome])).toEqual([
+      ['apple.release.send', 'error'],
+      ['apple.release.send', 'ok'],
+    ]);
   });
 });

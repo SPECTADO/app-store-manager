@@ -4,7 +4,7 @@ import { classifyApple } from './classify-apple';
 import { classifyGoogle } from './classify-google';
 import { BUCKET_ORDER } from './dashboard';
 import { deriveAppleStage } from './release-stage';
-import type { ApplePendingStage, PhasedState, PlayReleaseStage, SnapshotEntry, StoreSnapshot } from './types';
+import type { ApplePendingStage, ChannelRow, ChannelSlot, PhasedState, PlayReleaseStage, SnapshotEntry, StoreSnapshot } from './types';
 
 /**
  * Golden classification of the seeded mock world (testing.md §4): generated from the classifiers and reviewed,
@@ -96,6 +96,60 @@ describe('golden: classify*(seedFixture())', () => {
         pending_review  play:production:10 "1.0.0 (10)" IN_REVIEW [production]
       "
     `);
+  });
+
+  it('matches the reviewed channel rows', () => {
+    const slot = (x: ChannelSlot | null) =>
+      x
+        ? `${x.version ?? '-'} (${x.build ?? '-'}) ${x.state}${x.quiet ? ' quiet' : ''}${x.rollout ? ` ${x.rollout.kind === 'phased' ? `phased:${x.rollout.state}/day${x.rollout.day ?? '-'}` : `staged:${x.rollout.status}/${x.rollout.fraction ?? '-'}`}` : ''}${x.hint ? ` - ${x.hint}` : ''}`
+        : '-';
+    const rowLine = (c: ChannelRow) => `  ${c.key} [${c.kind}] "${c.name}" ${c.state}: ${slot(c.current)} | next ${slot(c.next)}${c.publicLink ? ' link' : ''}${c.allBuilds ? ' all-builds' : ''}`;
+    expect(`\n${snapshots.map((s) => [`${s.store} ${s.appRef}`, ...(s.channels ?? []).map(rowLine)].join('\n')).join('\n')}\n`).toMatchInlineSnapshot(`
+      "
+      apple 1500000001
+        apple:production [production] "Production" rolling_out: 3.1.4 (380) available - Served to users not yet in the phased rollout | next 3.2.0 (400) rolling_out phased:ACTIVE/day3
+        apple:group:bg-t-team [testflight_internal] "Acme Team" available: 3.3.1 (420) available | next 3.4.0 (430) processing all-builds
+        apple:group:bg-t-qa [testflight_internal] "QA" available: 3.3.0 (415) available | next -
+        apple:group:bg-t-public [testflight_external] "Public Beta" available: 3.3.0 (415) available | next - link
+      apple 1500000002
+        apple:production [production] "Production" available: 1.8.2 (182) available | next 1.9.0 (190) approved - Approved: release when ready
+        apple:group:bg-s-int [testflight_internal] "Internal" available: 1.9.0 (190) available | next -
+        apple:group:bg-s-ext [testflight_external] "External Testers" empty: - | next -
+      apple 1500000003
+        apple:production [production] "Production" available: 1.9.5 (195) available | next 2.0.0 (200) rejected
+        apple:group:bg-w-int [testflight_internal] "Devs" available: 2.0.0 (200) available | next -
+        apple:group:bg-w-ext [testflight_external] "Beta Club" available: 2.0.0 (200) available | next 2.0.0 (210) rejected - Beta App Review rejected
+      apple 1500000004
+        apple:production [production] "Production" available: 1.1.0 (110) available | next 1.2.0 (120) needs_action - Partially accepted: resolve or remove the rejected item
+        apple:group:bg-p-ext [testflight_external] "Promo Beta" available: 1.2.0 (120) available | next 1.2.1 (121) waiting_for_review - Beta App Review
+      apple 1500000005
+        apple:production [production] "Production" empty: - | next -
+        apple:group:bg-k-int [testflight_internal] "Kiosk Internal" available: 1.0.0 (1) available | next -
+      google com.acme.tickets
+        google:track:production [production] "Production" rolling_out: 3.2.0 (320) available | next 3.3.0 (330) rolling_out staged:inProgress/0.2
+        google:track:internal [play_internal] "Internal testing" available: 3.4.0 (335) available | next -
+        google:track:alpha [play_closed] "Closed testing · alpha" available: 3.3.2 (334) available | next -
+        google:track:partners [play_closed] "Closed testing · partners" empty: - | next -
+        google:track:beta [play_open] "Open testing" available: 3.3.1 (331) available | next -
+      google com.acme.scanner
+        google:track:production [production] "Production" available: 1.8.0 (180) available | next 1.9.0 (190) approved - Publish in Play Console
+        google:track:internal [play_internal] "Internal testing" available: 1.9.1 (191) available | next -
+      google com.acme.wallet
+        google:track:production [production] "Production" halted: 1.9.8 (198) available | next 1.9.9 (199) halted staged:halted/0.2 - Rollout halted
+        google:track:internal [play_internal] "Internal testing" empty: - | next -
+        google:track:beta [play_open] "Open testing" rejected: 2.0.0 (200) rejected - See Play Console | next -
+      google com.acme.kiosk
+        google:track:production [production] "Production" in_review: 1.0.0 (10) in_review | next -
+        google:track:internal [play_internal] "Internal testing" available: 1.0.0 (10) available | next -
+      "
+    `);
+  });
+
+  it('every snapshot carries schema 2 and a Production row first', () => {
+    for (const s of snapshots) {
+      expect(s.schema).toBe(2);
+      expect((s.channels ?? [])[0]?.kind).toBe('production');
+    }
   });
 
   it('every bucket (incl. draft) appears at least once', () => {

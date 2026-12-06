@@ -75,7 +75,11 @@ describe('AuditFilters', () => {
     const out = renderToStaticMarkup(
       h(AuditFilters, {
         filter: { product: 'p2', outcome: 'error' },
-        options: { products: [{ id: 'p1', name: 'A' }, { id: 'p2', name: 'B' }], users: [{ id: 'u1', email: 'x@y.example' }] },
+        options: {
+          products: [{ id: 'p1', name: 'A' }, { id: 'p2', name: 'B' }],
+          users: [{ id: 'u1', email: 'x@y.example' }],
+          prefixes: ['apple.tf.', 'google.release.'],
+        },
       }),
     );
     expect(out).toContain('method="get"');

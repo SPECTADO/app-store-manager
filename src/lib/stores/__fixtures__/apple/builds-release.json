@@ -1,11 +1,88 @@
 {
   "data": [
     {
-      "type": "builds", "id": "b-420",
-      "attributes": { "version": "420", "uploadedDate": "2026-10-09T10:00:00-07:00", "expirationDate": "2027-01-07T10:00:00-08:00", "expired": false, "minOsVersion": "16.0", "processingState": "VALID", "buildAudienceType": "APP_STORE_ELIGIBLE", "usesNonExemptEncryption": false },
-      "relationships": { "preReleaseVersion": { "data": { "type": "preReleaseVersions", "id": "prv-331" } } }
+      "type": "builds",
+      "id": "b-420",
+      "attributes": {
+        "version": "420",
+        "uploadedDate": "2026-10-09T10:00:00-07:00",
+        "expirationDate": "2027-01-07T10:00:00-08:00",
+        "expired": false,
+        "minOsVersion": "16.0",
+        "processingState": "VALID",
+        "buildAudienceType": "APP_STORE_ELIGIBLE",
+        "usesNonExemptEncryption": false
+      },
+      "relationships": {
+        "preReleaseVersion": {
+          "data": {
+            "type": "preReleaseVersions",
+            "id": "prv-331"
+          }
+        }
+      }
+    },
+    {
+      "type": "builds",
+      "id": "b-421",
+      "attributes": {
+        "version": "421",
+        "uploadedDate": "2026-10-10T08:00:00-07:00",
+        "expired": false,
+        "processingState": "PROCESSING",
+        "buildAudienceType": null,
+        "usesNonExemptEncryption": null
+      },
+      "relationships": {
+        "preReleaseVersion": {
+          "data": {
+            "type": "preReleaseVersions",
+            "id": "prv-331"
+          }
+        }
+      }
+    },
+    {
+      "type": "builds",
+      "id": "b-380",
+      "attributes": {
+        "version": "380",
+        "uploadedDate": "2026-08-01T10:00:00-07:00",
+        "expirationDate": "2026-10-30T10:00:00-07:00",
+        "expired": true,
+        "processingState": "VALID",
+        "buildAudienceType": "INTERNAL_ONLY",
+        "usesNonExemptEncryption": false
+      },
+      "relationships": {
+        "preReleaseVersion": {
+          "data": {
+            "type": "preReleaseVersions",
+            "id": "prv-330"
+          }
+        }
+      }
     }
   ],
-  "included": [ { "type": "preReleaseVersions", "id": "prv-331", "attributes": { "version": "3.3.1", "platform": "IOS" } } ],
-  "links": { "self": "https://api.appstoreconnect.apple.com/v1/builds" }
+  "included": [
+    {
+      "type": "preReleaseVersions",
+      "id": "prv-331",
+      "attributes": {
+        "version": "3.3.1",
+        "platform": "IOS"
+      }
+    },
+    {
+      "type": "preReleaseVersions",
+      "id": "prv-330",
+      "attributes": {
+        "version": "3.3.0",
+        "platform": "IOS"
+      }
+    }
+  ],
+  "links": {
+    "self": "https://api.appstoreconnect.apple.com/v1/builds"
+  }
 }

@@ -247,3 +247,24 @@ query selects `fetched_at` only. The bytes are read only by the icon route (`que
 `updated_by_id` (FK `users` set null), `updated_at` (changes on save only). Last run (display): `last_run_at`,
 `last_status` (`ok`|`error`), `last_error` (redacted), `last_object_key`, `last_bytes`, `last_duration_ms`. The row is
 part of every backup, so a restore brings back the S3 settings saved in it.
+
+## 10. v2 rework (2026-12-06; migration `0004_v2_rework`, ADR-0025, ADR-0026)
+One migration, generated with `pnpm db:generate --name v2_rework` and never hand-edited: `drizzle/0004_v2_rework.sql`,
+`drizzle/meta/0004_snapshot.json` and the journal entry `idx 4, tag 0004_v2_rework`.
+```sql
+CREATE TABLE `play_join_links` (store_app_id text NOT NULL, track text NOT NULL, url text NOT NULL,
+  updated_by_id text, updated_at integer NOT NULL, PRIMARY KEY(store_app_id, track),
+  FOREIGN KEY (store_app_id) REFERENCES store_apps(id) ON DELETE cascade,
+  FOREIGN KEY (updated_by_id) REFERENCES users(id) ON DELETE set null);
+ALTER TABLE `store_accounts` ADD `developer_id` text;
+```
+- `store_accounts.developer_id`: Google only; the number in the Play Console URL (`^\d{5,25}$`); not a secret.
+  `accountPublicColumns` includes it. Set by an admin through `setDeveloperId` (audit `account.developer_id_set`).
+- `play_join_links`: the admin-stored join link of a Play testing track, one row per store app and track. DB only;
+  a stored link is never derived from the package name. The URL must be `https:` on host `play.google.com`
+  (at most 500 characters). Deleted with its store app (cascade).
+- No change to `users`, `snapshots` or `audit_log` (`action` is free text typed by `AuditAction`). The snapshot
+  JSON gains `channels` (schema 2) without SQL. Backups carry the new table automatically; `REQUIRED_TABLES` is
+  unchanged. `account.health` (JSON) gains `usersAccess?: { status: 'ok' | 'forbidden'; at: number }`.
+- Tests: `src/db/v2-schema.test.ts` (the migration applies on a schema-3 database with rows; the primary key
+  rejects a second link for the same track and the journal entry is asserted).

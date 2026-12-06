@@ -1,0 +1,32 @@
+{
+  "users": [
+    {
+      "name": "developers/4700000000000000001/users/owner@acme.example",
+      "email": "owner@acme.example",
+      "accessState": "ACCESS_GRANTED",
+      "developerAccountPermissions": ["CAN_MANAGE_PERMISSIONS_GLOBAL"],
+      "partial": true
+    },
+    {
+      "name": "developers/4700000000000000001/users/tess@acme.example",
+      "email": "tess@acme.example",
+      "accessState": "ACCESS_GRANTED",
+      "developerAccountPermissions": ["CAN_VIEW_APP_QUALITY_GLOBAL"],
+      "grants": [
+        {
+          "name": "developers/4700000000000000001/users/tess@acme.example/grants/com.acme.tickets",
+          "packageName": "com.acme.tickets",
+          "appLevelPermissions": ["CAN_MANAGE_TRACK_APKS", "CAN_MANAGE_TRACK_USERS"]
+        }
+      ]
+    },
+    {
+      "name": "developers/4700000000000000001/users/ivan@acme.example",
+      "email": "ivan@acme.example",
+      "accessState": "INVITED",
+      "developerAccountPermissions": ["CAN_VIEW_FINANCIAL_DATA_GLOBAL", "CAN_SOME_FUTURE_PERMISSION"],
+      "expirationTime": "2026-10-20T00:00:00Z"
+    }
+  ],
+  "nextPageToken": "page-2"
+}

@@ -1,0 +1,19 @@
+{
+  "data": {
+    "type": "users",
+    "id": "u-2",
+    "attributes": {
+      "username": "dave@acme.example",
+      "firstName": "Dave",
+      "lastName": "Tester",
+      "roles": [
+        "APP_MANAGER"
+      ],
+      "allAppsVisible": false,
+      "provisioningAllowed": true
+    }
+  },
+  "links": {
+    "self": "https://api.appstoreconnect.apple.com/v1/users/u-2"
+  }
+}

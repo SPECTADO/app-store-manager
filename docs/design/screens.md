@@ -1,6 +1,6 @@
 # Screens and server actions
 
-Status: built 2026-10-13 (design of 2026-10-12; see "As built" at the end for deviations). Every button maps to one `allowedActions` entry (domain-model.md §5) and one
+Status: built 2026-10-13 (design of 2026-10-12; see "As built" at the end for deviations). **v2 rework (2026-12-06): §7 is the current route tree and the screens of the six functions; where §1 and §3 describe `/apple`, `/google`, `/release/*` or the bucket dashboard, §7 wins.** Every button maps to one `allowedActions` entry (domain-model.md §5) and one
 service call. UI = hand-rolled Tailwind components on native elements (`<dialog>`, `<details>`, `<select>`,
 `<form>`), lucide-react icons only (ADR-0010). Forms post to server actions via `useActionState`; there is no
 client-side data fetching.
@@ -264,3 +264,122 @@ Dashboard Product column: a 32 px rounded icon left of the product name. It show
 cached, else the Google app's, else a blank tile. `<img src="/icons/<storeAppId>?v=<fetchedAt>">` is a plain
 `<img>`, not `next/image`, because the optimizer would fetch the cookie-protected route without the session. Data:
 `app_icons.fetched_at` via `queries.appViews` → `DashboardAppInput.iconUrl` → `DashboardRow.iconUrl`.
+
+## 7. v2 rework screens (2026-12-06; [v2-rework.md](v2-rework.md) §1, §4; ADR-0023 to ADR-0027)
+
+### 7.1 Route tree (current)
+Role: M = member or admin, A = admin only. `P` = `(app)/products/[productId]`.
+| Route | Role | Reads | Notes |
+|---|---|---|---|
+| `/` | M | snapshots | dashboard: one row per channel (§7.3) |
+| `P` | M | snapshots | overview: channel table, attention chips, stats per store |
+| `P/production/{apple,google}` | M | fresh `getReleaseContext` | function 1 |
+| `P/channels/{apple,google}` | M | snapshot `channels` | channel list |
+| `P/channels/apple/[groupId]`, `P/channels/google/[track]` | M | fresh `listBuilds({ groupId })` + testers; fresh context + Google Groups + stored link | functions 2 and 3 |
+| `P/builds/{apple,google}` | M read, A expire | fresh `listBuilds` (+ `getReleaseContext` for Apple) | function 5 |
+| `P/production`, `P/channels`, `P/builds` | M | none | redirect to the first linked store (Apple first) |
+| `P/apple`, `P/google`, `P/release/apple`, `P/release/google` | M | none | redirects (`group` becomes `/channels/apple/<id>`, `testers` becomes `/channels/google/<track>`, release becomes production) |
+| `P/settings`, `/products/new`, `/admin/accounts*`, `/admin/users`, `/admin/backup`, `/audit`, `/health` | as before | | unchanged |
+| `/admin/store-users` | A | account list and `health.usersAccess` | function 4 index |
+| `/admin/accounts/[accountId]/users` | A | fresh user lists | function 4 (force-dynamic, never cached) |
+Server actions live in `actions.ts` next to each page group (`production/{apple,google}`, `channels/{apple,google}`,
+`builds/apple`, `admin/accounts/[accountId]/users`); `/admin/accounts/actions.ts` gains `setDeveloperIdAction`. The
+old action modules of the four redirected directories are gone.
+
+### 7.2 Navigation and product layout
+Top nav: Dashboard, Audit log, Health; for admins Store accounts, **Store users**, **Tool users** (`/admin/users`,
+label only) and Backup. `P/layout.tsx` renders the client component `ProductTabs` above every product page:
+Overview, Production, Channels, Builds, Settings (admin). Under production, channels and builds with both stores
+linked an Apple | Google toggle links to the sibling path. The layout renders no `<h1>`.
+Shared primitives (`src/components/ui`): `ChannelStateBadge` (state label and tone; quiet drafts gray "Draft"),
+`SelectTable` (checkbox column inside the caller's form; disabled rows carry the reason; select-all skips them),
+`CopyField` (read-only input with a Copy button), `SetupHint` (a neutral card, not red).
+
+### 7.3 Dashboard and overview
+One table row per product with a block of channel rows per store: channel name, `ChannelStateBadge`, `current`
+(version, build), and `next` ("next 101 Halted 5 %"). Rows link with `channelHref`: production to
+`/production/<store>`, a TestFlight group to `/channels/apple/<groupId>`, a Play track to
+`/channels/google/<track>`. Attention chips keep `entryHref`, retargeted to the same routes. Filter `?attention=1`
+and the sort by attention are unchanged. The overview shows the same channel table plus stats; the old "Open
+wizard / TestFlight / tracks" buttons are gone.
+
+### 7.4 Production (function 1)
+- **Apple** (`/production/apple`): a "Live" card (version, build, state, release type, phased day), the form
+  "Send build to review" (build picker over every build with ineligible ones disabled and the reason; the version
+  string is read-only and always the build's marketing version; What's New, disabled on a first version; release
+  type default MANUAL; phased checkbox) and one confirm dialog that lists the planned steps (`describeAppleSend`),
+  for example "Rename version 4.0.0 to 3.3.1", "Replace build 415 with 420", "Submit for review". No typed token.
+  A prepared but unsubmitted version is announced ("Send to review continues from there"). Cancel review, resolve
+  and resubmit, remove item, release (C2: type the version) and the phased controls remain.
+- **Google** (`/production/google`): live release(s) with state and rollout, one form (build picker over bundles
+  and APKs, release notes, staged rollout and percent, release name) and the dry-run dialog. The package-name
+  token is required only when the plan supersedes a release; otherwise a plain confirm. Halt, resume, set percent
+  and complete stay.
+| Action | Role | Confirm | Audit |
+|---|---|---|---|
+| `sendAppleBuildAction` | M | C1 with the steps | `apple.release.send` |
+| `saveAppleDraftAction`, `submitAppleReviewAction`, `cancelAppleReviewAction`, `resubmitAppleReviewAction`, `removeSubmissionItemAction`, `releaseAppleVersionAction`, `setApplePhasedStateAction`, `setApplePhasedArmedAction` | M | as in §3 | as in §3 |
+| `sendPlayBuildToProductionAction` | M | C1, C2 only when releases are superseded | `google.release.submit` |
+| `updatePlayRolloutAction` | M | as in §3 | `google.release.rollout` |
+
+### 7.5 Channels and testers (functions 2 and 3)
+- **List** (`/channels/apple`, `/channels/google`): the channel rows of the snapshot with state and links to the detail.
+- **Apple group detail**: header (name, internal or external, all-builds badge, state), the builds in the group
+  with their state and Remove, a "Send a build" picker (newest 200 builds; ineligible disabled with the reason),
+  the **public link** card (external groups: `CopyField`, Enable, Disable with a confirm "the current link stops
+  working", limit form 1 to 10,000 or "No limit"), and the testers table with an add form. The add form is a
+  textarea, one tester per line `email[, first name[, last name]]`, 1 to 50, validated; the result is a table with
+  one status per email. Public-link testers show as "Joined by public link". All-builds groups have no send or
+  remove controls. Sending a build to an external group states "will be submitted for Beta App Review" when a
+  review is needed, and shows the review warnings.
+- **Google track detail**: releases on the track with state, the "Send a build" form (promote; target fixed to the
+  track; dry-run dialog; APK builds included), the Google Groups of the track **read-only** with the text
+  "Individual testers and email lists are managed in Play Console; the API exposes only Google Groups" and a Play
+  Console link, and the stored join link in a `CopyField` for everyone; the edit form is admin-only.
+| Action | Role | Confirm | Audit |
+|---|---|---|---|
+| `sendBuildToGroupAction` | M | C1 | `apple.tf.build_add` (steps, betaReview) |
+| `removeBuildFromGroupAction`, `submitBetaReviewAction`, `declareEncryptionAction`, `removeTesterAction` | M | as in §3 | as in §3 |
+| `addTestersAction` | M | none | `apple.tf.tester_add`, one row per email (email in the target only) |
+| `setPublicLinkAction` | M | C1 to disable | `apple.tf.public_link_set` |
+| `promoteToTrackAction` | M | C1 dry-run | `google.track.promote` |
+| `setPlayJoinLinkAction` | A | none | `google.link.set` (DB only, no store call) |
+
+### 7.6 Builds (function 5)
+- **Apple** (`/builds/apple`): `SelectTable` with Build, Version, Uploaded, State (processing, valid, invalid,
+  failed, expired), Used by, and a checkbox. Rows the guard refuses are not selectable and show the reason; rows
+  that are in use show an amber mark. Members see the table without checkboxes. The bulk bar "Expire N builds"
+  opens a C2 dialog: the list, "Expiry cannot be undone. Testers lose access to these builds.", a required
+  checkbox "Expire the N builds that are still in use" when any selected row is in use, and the token `expire <N>`
+  (1 to 50). The result is a per-build table. The word "delete" does not appear. A truncated inventory (more than
+  1000 builds) says so.
+- **Google** (`/builds/google`): read-only table of version code, type (AAB or APK), label and tracks, with the
+  note "The Play API has no upload date and cannot delete or deactivate an artifact".
+| Action | Role | Confirm | Audit |
+|---|---|---|---|
+| `expireBuildsAction` | A | C2 `expire <N>` | `apple.build.expire`, one row per build |
+
+### 7.7 Store users (function 4)
+`/admin/store-users` lists the store accounts with a neutral "User management: ready, needs setup, not checked"
+line (from `health.usersAccess`; it never affects sync health). `/admin/accounts/[accountId]/users`:
+- **Apple**: users (roles, apps) and invitations; invite form (email, names, roles, all apps or a checkbox list of
+  the account's apps, provisioning); edit roles and app access (a hidden "apps changed" flag decides whether app
+  access is sent; users with more than 50 apps are marked "the list below is partial"); remove (C2: type the
+  email); cancel invitation. Dialogs carry "If the API key is an individual key of this user, the tool loses access".
+  The Account Holder is read-only.
+- **Google**: users with access state and permission checkboxes; invite with permissions and per-package grants
+  (packages linked in this tool; other grants are listed read-only); change permissions; set or remove a grant;
+  remove (C2: type the email). The owner (partial) and the tool's own service account are guarded.
+- **Setup view**: a 403, or a Google account without a Developer ID, renders `SetupHint` with the text of
+  `STORE_USER_SETUP` instead of an error. The account page shows the Developer ID with a change form (Google) and
+  the same status line.
+| Action | Role | Confirm | Audit |
+|---|---|---|---|
+| `inviteAppleUserAction`, `updateAppleUserAction`, `cancelAppleInvitationAction` | A | C1 with the before/after | `apple.user.invite`, `.update`, `.invitation_cancel` |
+| `removeAppleUserAction` | A | C2 email | `apple.user.remove` |
+| `invitePlayUserAction`, `updatePlayUserAction`, `setPlayGrantAction` | A | C1 | `google.user.invite`, `.update`, `google.grant.set` |
+| `removePlayUserAction` | A | C2 email | `google.user.remove` |
+| `setDeveloperIdAction` | A | none | `account.developer_id_set` |
+| `mockSetUserManagementAction` (health mock controls, mock mode) | A | none | none |
+A member who reaches any of these is redirected to `/?denied=admin`; the services refuse a non-admin actor again.
+`ActionResult` (ok branch) gains optional `items` (`label`, `status`, `message`) for per-item result tables.

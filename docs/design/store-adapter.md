@@ -1,6 +1,6 @@
 # Store adapters
 
-Status: built 2026-10-13 (design of 2026-10-12; see "As built" at the end for deviations). One interface per store, a LIVE and a MOCK implementation each, selected by
+Status: built 2026-10-13 (design of 2026-10-12; see "As built" at the end for deviations). v2 additions (builds, public links, store users) are in §9. One interface per store, a LIVE and a MOCK implementation each, selected by
 `STORE_MODE=mock|live` in `src/lib/stores/registry.ts` (ADR-0009). Adapters are pure I/O: no DB, no audit, no
 classification. They return normalized types (below), and `src/lib/domain` classifies them. Methods are bound
 to one store account: `registry.apple(accountRow): AppleStore`, `registry.google(accountRow): GoogleStore`. The
@@ -396,3 +396,75 @@ MOCK (`src/lib/stores/mock/*`), choices the table above left open:
   outside the lock. Key = `sha256` (else `sha1`, else the URL).
 - MOCK (`mock/icon.ts`): a solid 64 px PNG coloured by the ref, key `mock-<store>:<ref>`. Faults go on op `readIcon`
   (Google: also `readIcon.images.list`).
+
+## 9. v2 rework methods (2026-12-06; [v2-rework.md](v2-rework.md) §2, ADR-0024, ADR-0025)
+
+New methods are built in separate files and spread into the adapter object like the stats methods
+(`AppleBuildMethods`, `AppleUserMethods`, `GoogleBuildMethods`, `GoogleUserMethods`). All throw only `StoreError`.
+There is **no build delete** on either adapter and none is written; `expired: false` is never sent; Play has **no
+tester write** (`getTrackTesters` stays the only tester method, read-only Google Groups).
+
+### 9.1 Apple (`apple/live/builds.ts`, `apple/live/users.ts`)
+| Method | Call |
+|---|---|
+| `listBuilds(appId, { groupId?, maxPages? })` | `GET /v1/builds?filter[app]=<id>&filter[preReleaseVersion.platform]=IOS&sort=-uploadedDate&limit=200&include=preReleaseVersion,buildBetaDetail,betaGroups,appStoreVersion,betaAppReviewSubmission&limit[betaGroups]=50` with `fields[...]`; no `filter[expired]`, no `filter[processingState]`. Follows `links.next`, at most 5 pages (1000 builds, then `truncated: true`; `maxPages` lowers the cap). `groupId` adds `filter[betaGroups]`. In parallel `GET /v1/apps/<id>/betaGroups?limit=200`. Returns `AppleBuildInventory { builds, groups, truncated }`; a build carries `storeVersion` |
+| `listBetaGroups(appId)` | `GET /v1/apps/<id>/betaGroups?limit=200` (sync call C alone) |
+| `listUserVisibleApps(userId)` | `GET /v1/users/<id>/visibleApps?limit=200&fields[apps]=name`, all pages |
+| `expireBuild(buildId)` | `PATCH /v1/builds/<id>` `{attributes:{expired:true}}`; irreversible; 409 `state_conflict`, 422 `validation` |
+| `updateGroupPublicLink(groupId, patch)` | `PATCH /v1/betaGroups/<id>`, only the keys present of `publicLinkEnabled`, `publicLinkLimitEnabled`, `publicLinkLimit` |
+| `listTeamUsers()` | `GET /v1/users?limit=200&include=visibleApps&limit[visibleApps]=50`, all pages; `visibleAppsTruncated` when more than 50 apps |
+| `listTeamInvitations()` | `GET /v1/userInvitations?limit=200&include=visibleApps&limit[visibleApps]=50`, all pages |
+| `inviteTeamUser(input)` | `POST /v1/userInvitations`; `relationships.visibleApps` only when not all apps; 409 `state_conflict` |
+| `updateTeamUser(id, patch)` | `PATCH /v1/users/<id>`; `relationships.visibleApps` (the full list) only when `visibleAppIds` is defined and not all apps; a role-only change sends no relationship |
+| `removeTeamUser(id)` | `DELETE /v1/users/<id>`, never retried (a different resource from the TestFlight tester guard) |
+| `cancelTeamInvitation(id)` | `DELETE /v1/userInvitations/<id>` |
+
+Changed: `readAppState` call B filters `PROCESSING,VALID` (was `VALID`) and calls B and C parse the public-link
+fields (still 3 calls); `getReleaseContext` reads the newest 50 iOS builds in **any** state (eligibility is a
+domain decision). A 403 on the user methods is `permission` (a setup hint, security.md §16). `AppleBetaGroup`
+gains `publicLinkId`, `publicLinkLimitEnabled`, `publicLinkLimit`.
+
+### 9.2 Google (`google/live/builds.ts`, `google/live/users.ts`, `client.ts` PATCH)
+| Method | Call (relative to the Play base URL) |
+|---|---|
+| `listBuilds(pkg)` | inside one edit (no commit): `GET bundles`, `GET apks`, `GET tracks`; returns `PlayBuildInventory { artifacts, tracks }` |
+| `getReleaseContext` (changed) | also `GET .../edits/<id>/apks` in the same edit; `PlayReleaseContext.apks` |
+| `listDeveloperUsers(developerId)` | `GET developers/<id>/users?pageSize=-1`, `nextPageToken` followed |
+| `createDeveloperUser` | `POST developers/<id>/users` `{email, developerAccountPermissions}` |
+| `updateDeveloperUser` | `PATCH developers/<id>/users/<email>?updateMask=developerAccountPermissions` |
+| `deleteDeveloperUser` | `DELETE developers/<id>/users/<email>` |
+| `createGrant` / `updateGrant` / `deleteGrant` | `POST` / `PATCH ...?updateMask=appLevelPermissions` / `DELETE developers/<id>/users/<email>/grants[/<package>]` |
+
+`PlayRequest.method` gains `PATCH`. The log `pathTemplate` of these calls is the literal template, so no email
+reaches a log line. There is no `users.get` and no `grants.list`: every read is `users.list`. The user methods
+take no edit and no edit lock (ADR-0013 does not apply). `partial` users (always the owner) cannot be managed
+through the API.
+
+### 9.3 MOCK rules
+World additions: one `appleTeam` (users, invitations, `canManageUsers`) and one `playDeveloper` (users,
+`canManageUsers`) serve every mock account; `MockAppleApp.ascUsers` is gone (an ASC user of an app is a team user
+with all apps visible or the app in `visibleApps`); `MockGoogleApp.apks`. `setMockUserManagement(world, store,
+enabled)` flips the two flags, so the setup-hint path can be walked from the health-page mock controls.
+- A build attaches only to a version whose `versionString` equals the build's `marketingVersion` (new rule, as
+  LIVE; `validation` "The build's version does not match"). `readAppState` keeps PROCESSING and VALID unexpired
+  builds; `getReleaseContext` returns all builds, newest first, at most 50.
+- `expireBuild`: unknown `not_found`; already expired `state_conflict`; else `expired=true`, states `EXPIRED`,
+  groups cleared. The mock does not refuse live or in-review builds (Apple's rule is unverified): the service
+  guard does.
+- `updateGroupPublicLink`: internal group `state_conflict`; limit outside 1..10000 `validation`; enabling creates
+  the link `https://testflight.apple.com/join/<id>`; disabling clears it and keeps the limit fields.
+- Team user methods: `!canManageUsers` `permission` (403 `FORBIDDEN_ERROR`) on all six; invite of a known email
+  `state_conflict`; the Account Holder cannot be updated or removed; limited app access with a role outside the
+  limitable list `validation`.
+- Developer user methods: wrong developer id `not_found`; `!canManageUsers` `permission`; create of an existing
+  email `state_conflict`; update or delete of a `partial` user `permission`; every mutation shows in the next list.
+  The mock service account is `MOCK_GOOGLE_CLIENT_EMAIL`, so the self-lockout guard is exercisable.
+- Seed: Acme Tickets has builds `b-t-430` (PROCESSING), `b-t-418` (internal only), `b-t-360` (expired), `b-t-355`
+  (INVALID), a public group with a link limited to 500, apks `['300']` and an empty closed track `partners`; the
+  team has an account holder, an admin, a finance user, the former per-app users and one invitation.
+
+### 9.4 Contract cases
+New MOCK-always cases: `listBuilds` (both stores), `listBetaGroups`, the version-train rule, user lists
+(`permission` is an accepted outcome). LIVE: read-only cases always; `updateGroupPublicLink` and `expireBuild` with
+`LIVE_MUTATIONS=1` and their ids; invite/cancel (Apple) and the Play user round trip with `LIVE_USERS=1` and
+`inviteEmail`. `removeTeamUser` and `updateTeamUser` are never run live by the suite.

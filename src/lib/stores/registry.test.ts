@@ -27,6 +27,7 @@ function account(over: Partial<StoreAccountRow> & Pick<StoreAccountRow, 'store'>
     secretUpdatedAt: new Date('2026-10-01T00:00:00Z'),
     health: {},
     gcsBucketId: null,
+    developerId: null,
     createdById: null,
     createdAt: new Date('2026-10-01T00:00:00Z'),
     updatedAt: new Date('2026-10-01T00:00:00Z'),

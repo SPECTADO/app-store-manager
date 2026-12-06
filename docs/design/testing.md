@@ -1,6 +1,6 @@
 # Testing
 
-Status: built 2026-10-13 (design of 2026-10-12; see "As built" at the end for deviations). vitest 5 (node environment), no browser/E2E in v1. `pnpm test` = `vitest run`;
+Status: built 2026-10-13 (design of 2026-10-12; see "As built" at the end for deviations). v2 rework tests (contract flags, flows 11 to 14, grep and doc guards): §10. vitest 5 (node environment), no browser/E2E in v1. `pnpm test` = `vitest run`;
 it runs offline and needs no env beyond what `tests/setup.ts` sets (`STORE_MODE=mock`, a test master key,
 `SYNC_ENABLED=false`, `DATABASE_PATH=:memory:` per test via `createTestDb()`, `MOCK_REVIEW_SECONDS=1` with a fake
 clock). LIVE contract tests skip themselves unless `./.local-credentials/` holds credentials. BRIEF says
@@ -177,3 +177,46 @@ pnpm lint            # eslint (next lint is removed in 16)
   `gcs.ts`, no DB or audit value import in `stores/**`, `ensureStatsSetup(` only in `sync/stats-app.ts` inside the
   audited call.
 - Live: see §8 and ARCHITECTURE.md §12 (the S5 live stats run is still open).
+
+## 10. v2 rework tests (2026-12-06; [v2-rework.md](v2-rework.md) §7)
+**Unit (co-located).** `domain/channels.test.ts` (every row of the three mapping tables through the three slot
+functions, the betaReview fallback, the four cases of the current/next rule, quiet drafts, empty rows, summary-only
+tracks, `internal` and `qa`, hidden open and form-factor tracks); `domain/build-usage.test.ts` (every
+`versionRole` row, `protectedBuilds`, a build protected by only the second source, every `allowedExpire` row incl.
+`in_beta_review`, `confirmReasons`, `playBuildRows`); `domain/release-stage.test.ts` (`sendToReviewRefusal`,
+`appleSendEligibility` order, `needsBetaReview`, `groupSendRefusal`, `publicLinkRefusal`);
+`domain/play-candidates.test.ts`; `domain/store-users.test.ts` (role rules, Play self-lockout for remove, update and
+grant, catalogues equal the enum fixture `domain/__fixtures__/play-permission-enums.json`);
+`domain/reclassify.test.ts` and `golden.test.ts` (schema 1 to 2 with `channels`); `domain/dashboard.test.ts` (the
+row-state and attention invariant); `services/audit-queries.test.ts` (a member sees no store-user row, count,
+page or filter option); `services/common.test.ts` (`runStoreBatch`: per-item rows, refusal row, stop on
+permission, one refresh; `runAccountAction`: non-admin refused and audited, pending-first, `usersAccess`, no
+refresh, restore lock); one test file per new service; action tests for roles and zod (C2 tokens, tester list
+parsing, limit range); component tests with `renderToStaticMarkup`.
+
+**Contract flags.** New optional context fields: `publicLinkGroupId`, `expireBuildId`, `inviteEmail`,
+`developerId`, `users`. Read-only cases (`listBuilds`, `listBetaGroups`, `listTeamUsers`, `listTeamInvitations`,
+`listUserVisibleApps`, Google `listBuilds`, `listDeveloperUsers`) run always (a `permission` answer is accepted
+for the user lists); `updateGroupPublicLink` and `expireBuild` need `LIVE_MUTATIONS=1` and their id; the invite and
+Play user round trips need `LIVE_USERS=1` and `inviteEmail`. The suite never runs `removeTeamUser` or
+`updateTeamUser` live; the first real role change is checked by hand and recorded in the live validation log.
+The cross-check "the build of the live version carries `storeVersion`" closes (or reports) the unconfirmed
+`include=appStoreVersion` query; the expire guard does not depend on it.
+
+**Flow tests (`tests/flows`).** 01 to 07 and 09 are updated (channels instead of the removed dashboard fields;
+send to a group submits beta review in the same audit row; the one-step Apple send and its resume; Play send
+without a token unless a release is superseded; a member is redirected from expire and every store-user action,
+and sees no store-user audit row). New: `11-builds-expire` (list states, bulk expire with one refused live build and
+an in-use build confirmed by id, one audit row each, a build in Beta App Review refused), `12-store-users` (Apple
+and Google round trips, the weak-key setup view, self-lockout refused), `13-testers-links` (five emails, emails
+only in targets, public link, admin-stored Play link) and `14-dashboard-channels` (one row per channel after
+`runAll`, states from the vocabulary, links resolve to existing routes).
+
+**Grep guards (`tests/guards.test.ts`; comments are stripped, the regex is proven against a sample line).**
+`expireBuild(` outside `stores/` only in `services/builds.ts`, which contains `runStoreBatch(`; no `expired: false`
+in the Apple live adapter and no `DELETE /v1/builds` call anywhere; the store-user mutation methods and
+`runAccountAction(` only in `services/store-users.ts`; no Play tester write; `ADMIN_ONLY_AUDIT_PREFIXES` covers
+every store-user audit action; no audit param key matches email, username or name. The existing "never deletes a
+TestFlight tester from the whole team" guard stays; `DELETE /v1/users/{id}` is a different resource.
+**Doc guard.** `README.md` and `docs/design/security.md` must contain the title of `STORE_USER_SETUP.apple`
+("Store-account users need a team key with the Admin role").

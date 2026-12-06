@@ -15,11 +15,13 @@ import {
   createAppleAccount,
   createGoogleAccount,
   deleteAccount,
+  developerIdSchema,
   getAccount,
   googleSecretSchema,
   renameAccount,
   replaceSecret,
   setBucketId,
+  setDeveloperId,
   testConnection,
 } from '@/lib/services/accounts';
 import { mockAppleCredentials, mockGoogleCredentials } from '@/lib/stores/mock/credentials';
@@ -55,6 +57,7 @@ export async function createGoogleAccountAction(_prev: ActionResult, form: FormD
     label: text(form, 'label'),
     secret: text(form, 'secret'),
     gcsBucketId: text(form, 'gcsBucketId'),
+    developerId: text(form, 'developerId'),
   });
   if (!parsed.success) return fromZod(parsed.error);
   let id: string;
@@ -114,6 +117,23 @@ export async function setBucketIdAction(_prev: ActionResult, form: FormData): Pr
   }
   revalidatePath('/admin/accounts', 'layout');
   return okResult(bucketId ? `Bucket saved: ${bucketId}` : 'Bucket cleared');
+}
+
+/** Sets or clears the Play Developer ID of a Google account (design v2-rework §4.8). Audited `account.developer_id_set`. */
+export async function setDeveloperIdAction(_prev: ActionResult, form: FormData): Promise<ActionResult> {
+  const actor = await requireAdmin();
+  const parsed = z.object({ accountId, developerId: developerIdSchema }).safeParse({
+    accountId: text(form, 'accountId'),
+    developerId: text(form, 'developerId'),
+  });
+  if (!parsed.success) return fromZod(parsed.error);
+  try {
+    await setDeveloperId(actor, parsed.data.accountId, parsed.data.developerId ?? '');
+  } catch (e) {
+    return fromStoreError(e);
+  }
+  revalidatePath('/admin/accounts', 'layout');
+  return okResult(parsed.data.developerId ? `Developer ID saved: ${parsed.data.developerId}` : 'Developer ID cleared');
 }
 
 function notFound(): ActionResult {

@@ -26,3 +26,10 @@ their status to Accepted (or supersede them) once confirmed.
 - [ADR-0020](0020-app-icons-cached-locally.md) — App icons are downloaded by the sync cycle and served from our own origin
 - [ADR-0021](0021-docker-image-ci-ghcr.md) — GitHub Actions builds the Docker image and pushes it to GHCR
 - [ADR-0022](0022-encrypted-sqlite-backups-s3.md) — Full backups are encrypted SQLite snapshots, restored in place, pushed to S3 on a schedule
+- [ADR-0023](0023-v2-rework-six-primary-functions-apple-builds-are-expired-not-deleted-google.md) — v2 rework: six primary functions; Apple builds are expired not deleted, Google testers and builds read-only, store-account users fully managed (Accepted)
+- [ADR-0024](0024-expire-builds-not-delete.md) — Apple builds are expired, never deleted; Play artifacts are list-only (Accepted)
+- [ADR-0025](0025-store-account-user-management.md) — The tool manages store-account users of both stores, with opt-in key escalation (Accepted)
+- [ADR-0026](0026-per-channel-dashboard-model.md) — The dashboard shows one row per channel with a fixed ten-state vocabulary (Accepted)
+- [ADR-0027](0027-account-level-action-path.md) — Account-level and bulk store mutations go through runAccountAction and runStoreBatch (Accepted)
+
+ADR-0013, ADR-0014, ADR-0015 and ADR-0016 carry dated amendments (2026-12-06) for the v2 rework.

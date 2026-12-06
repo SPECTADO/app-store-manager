@@ -25,6 +25,7 @@ import {
   renameAccountAction,
   replaceSecretAction,
   setBucketIdAction,
+  setDeveloperIdAction,
   testConnectionAction,
 } from './actions';
 
@@ -203,5 +204,42 @@ describe('Play statistics bucket actions (stats.md §6)', () => {
     });
     jar[sessionCookieName()] = createSession(insertMember(database).id).token;
     expect(await redirectOf(setBucketIdAction(idle, form({ accountId: id, gcsBucketId: 'pubsite_prod_rev_1' })))).toBe('/?denied=admin');
+  });
+});
+
+describe('Developer ID actions (design v2-rework §4.8)', () => {
+  it('Google create accepts an optional Developer ID and rejects a bad one', async () => {
+    const g = mockGoogleCredentials();
+    const bad = await createGoogleAccountAction(idle, form({ label: 'Play', secret: g.serviceAccountJson, developerId: '12' }));
+    expect(bad).toMatchObject({ ok: false, error: { kind: 'validation', fieldErrors: { developerId: expect.any(Array) } } });
+    const url = await redirectOf(createGoogleAccountAction(idle, form({ label: 'Play', secret: g.serviceAccountJson, developerId: '123456' })));
+    const id = url.split('/').pop() ?? '';
+    expect(database.select().from(storeAccounts).where(eq(storeAccounts.id, id)).get()?.developerId).toBe('123456');
+  });
+
+  it('setDeveloperIdAction: validated, audited, empty clears, Apple refused, members redirected', async () => {
+    const g = mockGoogleCredentials();
+    const url = await redirectOf(createGoogleAccountAction(idle, form({ label: 'Play', secret: g.serviceAccountJson })));
+    const id = url.split('/').pop() ?? '';
+    expect(await setDeveloperIdAction(idle, form({ accountId: id, developerId: '4976000000000000001' }))).toEqual({
+      ok: true,
+      message: 'Developer ID saved: 4976000000000000001',
+    });
+    expect(await setDeveloperIdAction(idle, form({ accountId: id, developerId: '12ab' }))).toMatchObject({
+      ok: false,
+      error: { kind: 'validation', fieldErrors: { developerId: expect.any(Array) } },
+    });
+    expect(await setDeveloperIdAction(idle, form({ accountId: id, developerId: '' }))).toEqual({ ok: true, message: 'Developer ID cleared' });
+    expect(database.select().from(auditLog).all().filter((a) => a.action === 'account.developer_id_set').map((a) => a.params)).toEqual([
+      { from: null, to: '4976000000000000001' },
+      { from: '4976000000000000001', to: null },
+    ]);
+    const { id: appleId } = await createApple();
+    expect(await setDeveloperIdAction(idle, form({ accountId: appleId, developerId: '12345' }))).toMatchObject({
+      ok: false,
+      error: { kind: 'guard', message: 'Only Google accounts have a Developer ID' },
+    });
+    jar[sessionCookieName()] = createSession(insertMember(database).id).token;
+    expect(await redirectOf(setDeveloperIdAction(idle, form({ accountId: id, developerId: '12345' })))).toBe('/?denied=admin');
   });
 });

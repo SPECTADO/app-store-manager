@@ -6,6 +6,11 @@ import {
   allowedAppleActions,
   allowedBuildActions,
   allowedPlayActions,
+  appleSendEligibility,
+  groupSendRefusal,
+  needsBetaReview,
+  publicLinkRefusal,
+  sendToReviewRefusal,
   canRemoveSubmissionItem,
   deriveAppleStage,
   derivePlayStage,
@@ -96,11 +101,11 @@ describe('Apple allowed actions', () => {
     expect(matrix).toMatchInlineSnapshot(`
       {
         "awaiting_release": "releaseVersion enablePhased",
-        "draft": "saveDraft submitForReview",
+        "draft": "saveDraft submitForReview sendToReview",
         "in_review": "cancelReview",
-        "none": "saveDraft",
+        "none": "saveDraft sendToReview",
         "null": "",
-        "ready_for_review": "saveDraft submitForReview",
+        "ready_for_review": "saveDraft submitForReview sendToReview",
         "releasing": "",
         "settling": "",
         "unresolved": "saveDraft resolveAndResubmit removeSubmissionItem cancelReview",
@@ -119,7 +124,7 @@ describe('Apple allowed actions', () => {
   });
 
   it('submitForReview needs a build', () => {
-    expect(allowedAppleActions(detail('draft', next('PREPARE_FOR_SUBMISSION', { build: null })))).toEqual(['saveDraft']);
+    expect(allowedAppleActions(detail('draft', next('PREPARE_FOR_SUBMISSION', { build: null })))).toEqual(['saveDraft', 'sendToReview']);
   });
 
   it('awaiting_release: enable phased when none, disable only while INACTIVE', () => {
@@ -242,7 +247,134 @@ describe('TestFlight build guards §5.3', () => {
     expect(allowedBuildActions(aBuild({ externalState: 'MISSING_EXPORT_COMPLIANCE' }), null, { groups })).toEqual(['declareEncryption']);
   });
 
-  it('addTester / removeTester on any group', () => {
-    for (const g of groups) expect(allowedBuildActions(aBuild(), g, { groups })).toEqual(expect.arrayContaining(['addTester', 'removeTester']));
+  it('tester add / remove are group-level, never build actions', () => {
+    for (const g of groups) {
+      const actions: string[] = allowedBuildActions(aBuild(), g, { groups });
+      expect(actions).not.toContain('addTester');
+      expect(actions).not.toContain('removeTester');
+    }
+  });
+});
+
+describe('sendToReviewRefusal', () => {
+  const detail = (pending: ApplePendingStage | null, version: AppleVersion | null = next('X')) =>
+    ({ pending, rollout: null, version, submission: null, live }) satisfies AppleStageDetail;
+  it('allows none, draft and ready_for_review (exactly the stages that offer sendToReview)', () => {
+    const stages: (ApplePendingStage | null)[] = ['settling', 'none', 'draft', 'ready_for_review', 'in_review', 'unresolved', 'awaiting_release', 'releasing', null];
+    for (const s of stages) {
+      expect(sendToReviewRefusal(detail(s)) === null).toBe(allowedAppleActions(detail(s)).includes('sendToReview'));
+    }
+  });
+  it('texts', () => {
+    expect(sendToReviewRefusal(detail('settling'))).toBe('The previous submission is still settling');
+    expect(sendToReviewRefusal(detail('in_review'))).toBe('A version is in review: cancel it first');
+    expect(sendToReviewRefusal(detail('unresolved'))).toBe('Resolve the rejected items first');
+    expect(sendToReviewRefusal(detail('awaiting_release', next('X', { versionString: '2.0.0' })))).toBe('Version 2.0.0 is approved: release it first');
+    expect(sendToReviewRefusal(detail('releasing'))).toBe('A version is going live');
+    expect(sendToReviewRefusal(detail(null))).toBe('Unknown state: use App Store Connect');
+  });
+  it('sendToReview is offered without a build on the version', () => {
+    expect(allowedAppleActions(detail('draft', next('PREPARE_FOR_SUBMISSION', { build: null })))).toContain('sendToReview');
+  });
+});
+
+describe('appleSendEligibility', () => {
+  const b = (over = {}) => aBuild({ id: 'b-9', marketingVersion: '3.0.0', ...over });
+  const v = (state: string, over: Partial<AppleVersion> = {}) => aVersion({ id: `v-${state}`, versionString: '3.0.0', state, ...over });
+  it('first match wins', () => {
+    expect(appleSendEligibility(b({ expired: true, processingState: 'PROCESSING' }), [])).toEqual({ reason: 'expired', text: 'Expired' });
+    expect(appleSendEligibility(b({ processingState: 'PROCESSING' }), [])).toEqual({ reason: 'processing', text: 'Still processing' });
+    for (const processingState of ['FAILED', 'INVALID']) {
+      expect(appleSendEligibility(b({ processingState }), [])).toEqual({ reason: 'invalid', text: 'Invalid binary' });
+    }
+    expect(appleSendEligibility(b({ audience: 'INTERNAL_ONLY' }), [])).toEqual({ reason: 'internal_only', text: 'Internal-only build' });
+    expect(appleSendEligibility(b({ marketingVersion: null }), [])).toEqual({ reason: 'no_marketing_version', text: 'The build reports no version' });
+  });
+  it('is eligible when unused, or used only by an editable / ready / rejected version', () => {
+    expect(appleSendEligibility(b(), [])).toBeNull();
+    for (const state of ['PREPARE_FOR_SUBMISSION', 'DEVELOPER_REJECTED', 'READY_FOR_REVIEW', 'REJECTED', 'METADATA_REJECTED', 'INVALID_BINARY']) {
+      expect(appleSendEligibility(b(), [v(state, { build: { id: 'b-9', number: '1' } })])).toBeNull();
+      expect(appleSendEligibility(b(), [v(state)])).toBeNull();
+    }
+  });
+  it('used_by_version when attached to a version in another state', () => {
+    for (const state of ['IN_REVIEW', 'READY_FOR_DISTRIBUTION', 'PENDING_DEVELOPER_RELEASE', 'REPLACED_WITH_NEW_VERSION']) {
+      expect(appleSendEligibility(b(), [v(state, { versionString: '2.9.0', build: { id: 'b-9', number: '1' } })])).toEqual({
+        reason: 'used_by_version',
+        text: 'Used by version 2.9.0',
+      });
+    }
+  });
+  it('version_already_used when another build used the version string', () => {
+    for (const state of ['READY_FOR_DISTRIBUTION', 'REPLACED_WITH_NEW_VERSION', 'IN_REVIEW', 'PENDING_APPLE_RELEASE', 'REMOVED_FROM_SALE']) {
+      expect(appleSendEligibility(b(), [v(state, { build: { id: 'other', number: '2' } })])).toEqual({
+        reason: 'version_already_used',
+        text: 'Version 3.0.0 was already used: upload a build with a new version number',
+      });
+    }
+    expect(appleSendEligibility(b(), [v('READY_FOR_DISTRIBUTION', { versionString: '2.0.0' })])).toBeNull();
+  });
+});
+
+describe('groupSendRefusal and needsBetaReview', () => {
+  const ext = aGroup({ id: 'ext', isInternal: false });
+  const int = aGroup({ id: 'int', isInternal: true });
+  it("keeps today's reasons", () => {
+    expect(groupSendRefusal(aBuild(), aGroup({ hasAccessToAllBuilds: true }))).toBe('This group receives all builds automatically');
+    expect(groupSendRefusal(aBuild({ groupIds: ['ext'] }), ext)).toBe('The build is already in this group');
+    expect(groupSendRefusal(aBuild({ audience: 'INTERNAL_ONLY' }), ext)).toMatch(/internal testing only/);
+    expect(groupSendRefusal(aBuild({ audience: 'INTERNAL_ONLY' }), int)).toBeNull();
+    expect(groupSendRefusal(aBuild({ processingState: 'PROCESSING' }), ext)).toMatch(/expired or not processed/);
+    expect(groupSendRefusal(aBuild({ expired: true }), int)).toMatch(/expired or not processed/);
+    expect(groupSendRefusal(aBuild(), ext)).toBeNull();
+  });
+  it('external groups refuse rejected, missing compliance and processing exceptions; internal groups do not', () => {
+    expect(groupSendRefusal(aBuild({ externalState: 'BETA_REJECTED' }), ext)).toBe('Rejected in Beta App Review');
+    expect(groupSendRefusal(aBuild({ externalState: null, betaReview: { state: 'REJECTED', submittedDate: null } }), ext)).toBe('Rejected in Beta App Review');
+    expect(groupSendRefusal(aBuild({ externalState: 'MISSING_EXPORT_COMPLIANCE' }), ext)).toBe('Declare export compliance first');
+    expect(groupSendRefusal(aBuild({ externalState: 'PROCESSING_EXCEPTION' }), ext)).toBe('Processing exception');
+    for (const externalState of ['BETA_REJECTED', 'MISSING_EXPORT_COMPLIANCE', 'PROCESSING_EXCEPTION']) {
+      expect(groupSendRefusal(aBuild({ externalState }), int)).toBeNull();
+    }
+  });
+  it('needsBetaReview is external and READY_FOR_BETA_SUBMISSION with no running review', () => {
+    expect(needsBetaReview(aBuild(), ext)).toBe(true);
+    expect(needsBetaReview(aBuild(), int)).toBe(false);
+    expect(needsBetaReview(aBuild({ externalState: 'IN_BETA_TESTING' }), ext)).toBe(false);
+    expect(needsBetaReview(aBuild({ externalState: 'BETA_REJECTED' }), ext)).toBe(false);
+    expect(needsBetaReview(aBuild({ betaReview: { state: 'IN_REVIEW', submittedDate: null } }), ext)).toBe(false);
+    expect(needsBetaReview(aBuild({ betaReview: { state: 'WAITING_FOR_REVIEW', submittedDate: null } }), ext)).toBe(false);
+  });
+  it('one build per version in Beta App Review at a time', () => {
+    const sibling = aBuild({ id: 'b-2', number: '41', externalState: 'IN_BETA_REVIEW', marketingVersion: '1.0.0' });
+    expect(groupSendRefusal(aBuild({ id: 'b-1' }), ext, [sibling])).toBe('Build 41 of version 1.0.0 is already in Beta App Review');
+    expect(groupSendRefusal(aBuild({ id: 'b-1' }), int, [sibling])).toBeNull();
+    expect(groupSendRefusal(aBuild({ id: 'b-1' }), ext, [{ ...sibling, marketingVersion: '2.0.0' }])).toBeNull();
+    expect(groupSendRefusal(aBuild({ id: 'b-1' }), ext, [{ ...sibling, externalState: 'BETA_APPROVED' }])).toBeNull();
+    const viaReview = aBuild({ id: 'b-3', externalState: null, betaReview: { state: 'WAITING_FOR_REVIEW', submittedDate: null } });
+    expect(groupSendRefusal(aBuild({ id: 'b-1' }), ext, [viaReview])).toMatch(/already in Beta App Review/);
+    expect(groupSendRefusal(aBuild({ id: 'b-1' }), ext, [aBuild({ id: 'b-1', externalState: 'IN_BETA_REVIEW' })])).toBeNull();
+  });
+});
+
+describe('publicLinkRefusal', () => {
+  const ext = aGroup({ isInternal: false });
+  it('refuses internal groups', () => {
+    expect(publicLinkRefusal(aGroup({ isInternal: true }), { enabled: true })).toBe('Internal groups have no public link');
+  });
+  it('limit must be an integer 1..10000', () => {
+    for (const limit of [0, -1, 10001, 1.5, Number.NaN]) {
+      expect(publicLinkRefusal(ext, { limitEnabled: true, limit })).toBe('The limit must be 1 to 10,000');
+    }
+    for (const limit of [1, 10000, 250]) expect(publicLinkRefusal(ext, { limitEnabled: true, limit })).toBeNull();
+    expect(publicLinkRefusal(ext, { limit: 0 })).toBe('The limit must be 1 to 10,000');
+  });
+  it('limitEnabled needs a usable limit; plain toggles are allowed', () => {
+    expect(publicLinkRefusal(ext, { limitEnabled: true })).toBe('The limit must be 1 to 10,000');
+    expect(publicLinkRefusal(aGroup({ publicLinkLimit: 50 }), { limitEnabled: true })).toBeNull();
+    expect(publicLinkRefusal(ext, { limitEnabled: true, limit: null })).toBe('The limit must be 1 to 10,000');
+    expect(publicLinkRefusal(ext, { limitEnabled: false, limit: null })).toBeNull();
+    expect(publicLinkRefusal(ext, { enabled: true })).toBeNull();
+    expect(publicLinkRefusal(ext, {})).toBeNull();
   });
 });
