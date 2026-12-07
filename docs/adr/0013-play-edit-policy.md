@@ -1,3 +1,6 @@
+---
+spoor_id: 7788cf9e-22fa-4f73-825a-a83a1276527f
+---
 # ADR-0013: Play edits use one lock per account, ERROR_IF_IN_REVIEW and a full read-back PUT
 
 - **Status:** Proposed

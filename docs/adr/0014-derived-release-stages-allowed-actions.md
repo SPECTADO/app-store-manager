@@ -1,3 +1,6 @@
+---
+spoor_id: 603b5a89-54c9-42be-944c-261f4a23fe13
+---
 # ADR-0014: Release stages are derived from store state and gate both UI and services
 
 - **Status:** Proposed
