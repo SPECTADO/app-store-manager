@@ -6,6 +6,7 @@ import {
   finalizeEntries,
   freshness,
   groupEntriesByBucket,
+  parseDashboardQuery,
   stageLabel,
   type DashboardAppInput,
   type DashboardSnapshot,
@@ -106,6 +107,60 @@ describe('dashboard aggregation', () => {
       ['Empty', 0],
     ]);
     expect(buildDashboard(products, NOW, { attentionOnly: true }).map((r) => r.productId)).toEqual(['c', 'b', 'a']);
+  });
+
+  it('filters by store availability and sorts by versions and stats, nulls last', () => {
+    const slot = (version: string, build: string): ChannelRow['current'] => ({ version, build, state: 'available', rawState: 'X', refs: {} });
+    const ch = (kind: ChannelRow['kind'], name: string, current: ChannelRow['current'], next: ChannelRow['next'] = null): ChannelRow => ({
+      key: `${kind}:${name}`,
+      store: 'apple',
+      kind,
+      name,
+      state: current ? 'available' : 'empty',
+      current,
+      next,
+    });
+    const stats = (downloads: number | null, active: number | null, enabled = true) =>
+      ({ enabled, downloads: { count: downloads }, active: { count: active } }) as unknown as NonNullable<DashboardAppInput['stats']>;
+    const withChannels = (store: 'apple' | 'google', channels: ChannelRow[], over: Partial<DashboardAppInput> = {}) =>
+      app(store, [], { snapshot: snapshot([], { channels }), ...over });
+    const products = [
+      {
+        id: 'a',
+        name: 'A',
+        apps: [
+          withChannels('apple', [ch('production', 'Production', slot('2.0.0', '20')), ch('testflight_internal', 'Team', slot('2.1.0', '21'), slot('2.10.0', '30'))], {
+            stats: stats(100, 10),
+          }),
+          withChannels('google', [ch('production', 'Production', slot('1.9.0', '19'))], { stats: stats(50, null) }),
+        ],
+      },
+      { id: 'b', name: 'B', apps: [withChannels('google', [ch('production', 'Production', slot('3.0.0', '1')), ch('play_internal', 'Internal', slot('2.2.0', '2'))], { stats: stats(1000, 5, false) })] },
+      { id: 'c', name: 'C', apps: [withChannels('apple', [ch('production', 'Production', null), ch('testflight_external', 'Beta', slot('0.9.0', '9'))], { stats: stats(null, 99) })] },
+    ];
+    const ids = (opts: Parameters<typeof buildDashboard>[2]) => buildDashboard(products, NOW, opts).map((r) => r.productId);
+
+    const [a] = buildDashboard(products, NOW);
+    expect(a?.apple?.inStore).toBe(true);
+    expect(a?.apple?.latestTest).toMatchObject({ channel: 'Team', slot: { version: '2.10.0' } });
+    expect(a?.production?.version).toBe('2.0.0');
+    expect([a?.downloads, a?.active]).toEqual([150, 10]);
+
+    expect(ids({ availability: 'apple' })).toEqual(['a']);
+    expect(ids({ availability: 'google' })).toEqual(['a', 'b']);
+    expect(ids({ availability: 'both' })).toEqual(['a']);
+    expect(ids({ availability: 'none' })).toEqual(['c']);
+    expect(ids({ sort: 'production' })).toEqual(['b', 'a', 'c']);
+    expect(ids({ sort: 'testing' })).toEqual(['a', 'b', 'c']);
+    // disabled stats do not count: B has no numbers
+    expect(ids({ sort: 'downloads' })).toEqual(['a', 'b', 'c']);
+    expect(ids({ sort: 'active' })).toEqual(['c', 'a', 'b']);
+  });
+
+  it('parses the dashboard query with safe defaults', () => {
+    expect(parseDashboardQuery({})).toEqual({ attentionOnly: false, availability: 'all', sort: 'attention' });
+    expect(parseDashboardQuery({ attention: '1', store: 'both', sort: 'downloads' })).toEqual({ attentionOnly: true, availability: 'both', sort: 'downloads' });
+    expect(parseDashboardQuery({ store: 'x', sort: 'constructor' })).toEqual({ attentionOnly: false, availability: 'all', sort: 'attention' });
   });
 
   it('drafts are never counted; a missing snapshot is "waiting"', () => {

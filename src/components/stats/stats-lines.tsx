@@ -3,12 +3,12 @@ import type { StatsMetricView, StatsView } from '@/lib/domain/stats/present';
 function Line({ metric }: { metric: StatsMetricView }) {
   const { reason } = metric;
   return (
-    <div className="flex gap-2 text-sm" data-stats-metric={metric.key}>
-      <dt className="w-28 shrink-0 text-gray-500" title={metric.tooltip}>
+    <div className="flex items-baseline justify-between gap-2 text-sm" data-stats-metric={metric.key}>
+      <dt className="min-w-0 text-gray-500" title={metric.tooltip}>
         {metric.label}
       </dt>
-      <dd className="min-w-0" title={metric.title}>
-        <span className={metric.value === 'n/a' ? 'text-gray-400' : undefined}>{metric.value}</span>
+      <dd className="shrink-0 text-right" title={metric.title}>
+        <span className={metric.value === 'n/a' ? 'text-gray-400' : 'font-medium tabular-nums'}>{metric.value}</span>
         {metric.asOfText ? <span className="ml-1 text-xs text-gray-500">as of {metric.asOfText}</span> : null}
         {metric.daysNote ? <span className="ml-1 text-xs text-gray-500">{metric.daysNote}</span> : null}
         {reason ? (

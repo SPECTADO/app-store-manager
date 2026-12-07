@@ -26,7 +26,7 @@ vi.mock('@/app/(app)/products/[productId]/actions', () => ({ refreshAppAction: v
 const { AccountActions } = await import('@/components/accounts/account-actions');
 const { AccountForm } = await import('@/components/accounts/account-form');
 const { AuditTable } = await import('@/components/audit/audit-table');
-const { DashboardTable } = await import('@/components/dashboard/dashboard-table');
+const { DashboardCards } = await import('@/components/dashboard/dashboard-cards');
 const { SystemCard } = await import('@/components/health/system-card');
 const { StorePane } = await import('@/components/product/store-pane');
 const { AccountStatsCard } = await import('./account-stats-card');
@@ -210,17 +210,17 @@ function statusOf(r: StatsReason) {
   return REASON_STATUS[r];
 }
 
-describe('DashboardTable with stats', () => {
+describe('DashboardCards with stats', () => {
   it('renders the stats lines of each cell below the review lines; disabled hides them', () => {
     const app = (stats: ReturnType<typeof statsView>) => ({
       storeAppId: 'a1', store: 'apple' as const, name: 'Tickets', snapshot: null, stats,
     });
     const build = (enabled: boolean) =>
       buildDashboard([{ id: 'p1', name: 'Tickets', apps: [app(statsView(row(), 'apple', enabled, NOW))] }], NOW);
-    const on = renderToStaticMarkup(h(DashboardTable, { rows: build(true), now: NOW }));
+    const on = renderToStaticMarkup(h(DashboardCards, { rows: build(true), now: NOW }));
     expect(on.indexOf('Pending review')).toBeLessThan(on.indexOf('Downloads (30d)'));
     expect(on).toContain('12,345');
-    const off = renderToStaticMarkup(h(DashboardTable, { rows: build(false), now: NOW }));
+    const off = renderToStaticMarkup(h(DashboardCards, { rows: build(false), now: NOW }));
     expect(off).not.toContain('Downloads (30d)');
   });
 });

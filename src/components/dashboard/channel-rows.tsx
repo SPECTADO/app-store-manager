@@ -5,7 +5,7 @@ import { channelHref } from './entry-link';
 import { rolloutText } from './entry-text';
 
 /** "3.2.0 (812)", "3.2.0" or "812"; null when the slot has neither. */
-function slotLabel(slot: ChannelSlot): string | null {
+export function slotLabel(slot: ChannelSlot): string | null {
   if (slot.version && slot.build) return `${slot.version} (${slot.build})`;
   return slot.version ?? slot.build;
 }

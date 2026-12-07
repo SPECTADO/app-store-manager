@@ -2,7 +2,7 @@ import { asc, eq } from 'drizzle-orm';
 import { appIcons, appStats, products, snapshots, storeAccounts, storeApps } from '@/db/schema';
 import type { SnapshotRow, StoreAppRow } from '@/db/schema';
 import { db } from '@/lib/db';
-import { type DashboardProductInput, type DashboardRow, buildDashboard } from '@/lib/domain/dashboard';
+import { type DashboardOptions, type DashboardProductInput, type DashboardRow, buildDashboard } from '@/lib/domain/dashboard';
 import { type StatsRowInput, type StatsView, statsView } from '@/lib/domain/stats/present';
 import type { AccountHealth, Store } from '@/lib/domain/types';
 import { env } from '@/lib/env';
@@ -96,7 +96,7 @@ function appViews(now: number, productId?: string): { productId: string; view: P
 }
 
 /** Dashboard rows (attention desc, then name). `now` is a parameter: the page passes the wall clock. */
-export function getDashboard(now: number, opts: { attentionOnly?: boolean } = {}): DashboardRow[] {
+export function getDashboard(now: number, opts: DashboardOptions = {}): DashboardRow[] {
   const views = appViews(now);
   const inputs: DashboardProductInput[] = db()
     .select()

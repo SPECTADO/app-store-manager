@@ -1,6 +1,6 @@
 import type { SnapshotRow } from '@/db/schema';
 import type { StatsView } from './stats/present';
-import type { AccountHealth, Bucket, ChannelRow, PlayReleaseStage, SnapshotEntry, Store, StoreSnapshot } from './types';
+import type { AccountHealth, Bucket, ChannelRow, ChannelSlot, PlayReleaseStage, SnapshotEntry, Store, StoreSnapshot } from './types';
 
 /**
  * Dashboard aggregation (domain-model.md §2) and the entry helpers the classifiers share. Pure: time is a parameter.
@@ -106,6 +106,12 @@ export interface DashboardCell {
   snapshot: DashboardSnapshot | null;
   /** usage stats (null = none to show; `enabled: false` hides them too) */
   stats: StatsView | null;
+  /** the production channel serves a version to users (filter "available in stores") */
+  inStore: boolean;
+  /** what the production channel serves now; null = nothing live */
+  production: ChannelSlot | null;
+  /** the newest version (then build) in any testing channel, current or next; null = none */
+  latestTest: { slot: ChannelSlot; channel: string } | null;
 }
 
 export interface DashboardRow {
@@ -116,6 +122,12 @@ export interface DashboardRow {
   attention: number;
   /** product icon: the Apple app's icon, else the Google app's; null = placeholder */
   iconUrl: string | null;
+  /** sort keys: the newer of the two stores' slots (null = none) */
+  production: ChannelSlot | null;
+  latestTest: ChannelSlot | null;
+  /** sort keys: sum over the stores with stats enabled and a value (null = none) */
+  downloads: number | null;
+  active: number | null;
 }
 
 export function dashboardCell(app: DashboardAppInput, now: number): DashboardCell {
@@ -124,11 +136,20 @@ export function dashboardCell(app: DashboardAppInput, now: number): DashboardCel
   const of = (bucket: Bucket) => entries.filter((e) => e.bucket === bucket);
   const needsAction = of('needs_action');
   const rejected = of('rejected');
+  const channels = data?.channels ?? [];
+  const production = channels.find((c) => c.kind === 'production')?.current ?? null;
+  let latestTest: DashboardCell['latestTest'] = null;
+  for (const c of channels) {
+    if (c.kind === 'production') continue;
+    for (const slot of [c.current, c.next]) {
+      if (slot && (!latestTest || compareSlots(slot, latestTest.slot) > 0)) latestTest = { slot, channel: c.name };
+    }
+  }
   return {
     store: app.store,
     storeAppId: app.storeAppId,
     name: app.name,
-    channels: data?.channels ?? [],
+    channels,
     needsAction,
     rejected,
     attention: needsAction.length + rejected.length,
@@ -137,15 +158,90 @@ export function dashboardCell(app: DashboardAppInput, now: number): DashboardCel
     freshness: freshness(app.snapshot, now, app.accountHealth ?? null),
     snapshot: app.snapshot,
     stats: app.stats ?? null,
+    inStore: production !== null,
+    production,
+    latestTest,
   };
 }
+
+/** Version first, then build, both dotted-numeric; a missing value is older. */
+export function compareSlots(a: Pick<ChannelSlot, 'version' | 'build'>, b: Pick<ChannelSlot, 'version' | 'build'>): number {
+  return compareBuildNumbers(a.version, b.version) || compareBuildNumbers(a.build, b.build);
+}
+
+/** `?store=`: which stores the product must be live in (production serves a version). */
+export const DASHBOARD_AVAILABILITY = ['all', 'apple', 'google', 'both', 'none'] as const;
+export type DashboardAvailability = (typeof DASHBOARD_AVAILABILITY)[number];
+
+/** `?sort=`: attention and the numbers sort descending (newest / most first), name ascending. */
+export const DASHBOARD_SORTS = ['attention', 'name', 'production', 'testing', 'downloads', 'active'] as const;
+export type DashboardSort = (typeof DASHBOARD_SORTS)[number];
 
 export interface DashboardOptions {
   /** `?attention=1`: only products with something to resolve */
   attentionOnly?: boolean;
+  /** default 'all' */
+  availability?: DashboardAvailability;
+  /** default 'attention' */
+  sort?: DashboardSort;
 }
 
-/** One row per product, Apple | Google cells; sorted by attention desc, then name. */
+/** Reads the dashboard's query string; unknown values fall back to the defaults. */
+export function parseDashboardQuery(sp: { attention?: string; store?: string; sort?: string }): Required<DashboardOptions> {
+  const pick = <T extends string>(all: readonly T[], v: string | undefined, d: T): T => (all as readonly string[]).includes(v ?? '') ? (v as T) : d;
+  return {
+    attentionOnly: sp.attention === '1',
+    availability: pick(DASHBOARD_AVAILABILITY, sp.store, 'all'),
+    sort: pick(DASHBOARD_SORTS, sp.sort, 'attention'),
+  };
+}
+
+function matchesAvailability(r: DashboardRow, a: DashboardAvailability): boolean {
+  const apple = r.apple?.inStore === true;
+  const google = r.google?.inStore === true;
+  switch (a) {
+    case 'all':
+      return true;
+    case 'apple':
+      return apple;
+    case 'google':
+      return google;
+    case 'both':
+      return apple && google;
+    case 'none':
+      return !apple && !google;
+  }
+}
+
+const newer = (a: ChannelSlot | null, b: ChannelSlot | null): ChannelSlot | null => (!a ? b : !b ? a : compareSlots(a, b) >= 0 ? a : b);
+
+function sumStat(cells: (DashboardCell | null)[], key: 'downloads' | 'active'): number | null {
+  let sum: number | null = null;
+  for (const c of cells) {
+    const n = c?.stats?.enabled ? c.stats[key].count : null;
+    if (n !== null && n !== undefined) sum = (sum ?? 0) + n;
+  }
+  return sum;
+}
+
+/** Descending with nulls last. */
+function desc<T>(a: T | null, b: T | null, cmp: (x: T, y: T) => number): number {
+  if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
+  return cmp(b, a);
+}
+
+const byName = (a: DashboardRow, b: DashboardRow) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' });
+
+const SORTERS: Record<DashboardSort, (a: DashboardRow, b: DashboardRow) => number> = {
+  attention: (a, b) => b.attention - a.attention,
+  name: () => 0,
+  production: (a, b) => desc(a.production, b.production, compareSlots),
+  testing: (a, b) => desc(a.latestTest, b.latestTest, compareSlots),
+  downloads: (a, b) => desc(a.downloads, b.downloads, (x, y) => x - y),
+  active: (a, b) => desc(a.active, b.active, (x, y) => x - y),
+};
+
+/** One row per product, Apple | Google cells; filtered, then sorted by `opts.sort` (default attention desc), then name. */
 export function buildDashboard(products: readonly DashboardProductInput[], now: number, opts: DashboardOptions = {}): DashboardRow[] {
   const rows = products.map((p): DashboardRow => {
     const cell = (store: Store) => {
@@ -162,11 +258,17 @@ export function buildDashboard(products: readonly DashboardProductInput[], now: 
       google,
       attention: (apple?.attention ?? 0) + (google?.attention ?? 0),
       iconUrl: icon('apple') ?? icon('google'),
+      production: newer(apple?.production ?? null, google?.production ?? null),
+      latestTest: newer(apple?.latestTest?.slot ?? null, google?.latestTest?.slot ?? null),
+      downloads: sumStat([apple, google], 'downloads'),
+      active: sumStat([apple, google], 'active'),
     };
   });
+  const sorter = SORTERS[opts.sort ?? 'attention'];
   return rows
     .filter((r) => !opts.attentionOnly || r.attention > 0)
-    .sort((a, b) => b.attention - a.attention || a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
+    .filter((r) => matchesAvailability(r, opts.availability ?? 'all'))
+    .sort((a, b) => sorter(a, b) || byName(a, b));
 }
 
 /** Short stage text for the product overview. */

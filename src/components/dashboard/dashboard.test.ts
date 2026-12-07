@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { buildDashboard } from '@/lib/domain/dashboard';
 import type { ChannelRow, SnapshotEntry, StoreSnapshot } from '@/lib/domain/types';
-import { DashboardTable } from './dashboard-table';
+import { DashboardCards } from './dashboard-cards';
 import { channelHref, entryHref } from './entry-link';
 import { entryTitle, rolloutText } from './entry-text';
 
@@ -56,7 +56,7 @@ describe('rollout text', () => {
   });
 });
 
-describe('DashboardTable', () => {
+describe('DashboardCards', () => {
   it('renders a live version, an attention chip linking to its screen and the sync-age chip', () => {
     const now = Date.parse('2026-10-12T12:00:00Z');
     const channels: ChannelRow[] = [
@@ -129,7 +129,7 @@ describe('DashboardTable', () => {
       ],
       now,
     );
-    const html = renderToStaticMarkup(createElement(DashboardTable, { rows, now }));
+    const html = renderToStaticMarkup(createElement(DashboardCards, { rows, now }));
     expect(html).toContain('href="/products/p1/production/apple"');
     expect(html).toContain('href="/products/p1/channels/apple/g1"');
     expect(html).toContain('3.1.0 (390)');
@@ -149,7 +149,7 @@ describe('DashboardTable', () => {
   });
 });
 
-describe('DashboardTable on a schema-1 error row', () => {
+describe('DashboardCards on a schema-1 error row', () => {
   it('shows a placeholder instead of channel rows when the snapshot has no channels', () => {
     const now = Date.parse('2026-10-12T12:00:00Z');
     const data = { schema: 1, store: 'apple', storeAppId: 'a1', appRef: '1', fetchedAt: new Date(now).toISOString(), durationMs: 1, entries: [], stage: {} } as unknown as StoreSnapshot;
@@ -158,6 +158,6 @@ describe('DashboardTable on a schema-1 error row', () => {
       now,
     );
     expect(rows[0]?.apple?.channels).toEqual([]);
-    expect(renderToStaticMarkup(createElement(DashboardTable, { rows, now }))).toContain('No channel data yet');
+    expect(renderToStaticMarkup(createElement(DashboardCards, { rows, now }))).toContain('No channel data yet');
   });
 });

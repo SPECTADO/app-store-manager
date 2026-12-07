@@ -58,6 +58,8 @@ export interface StatsMetricView {
   tooltip: string;
   /** formatted number ("12,345") or 'n/a' */
   value: string;
+  /** the raw number behind `value` (dashboard sort); null = n/a */
+  count: number | null;
   /** window end 'YYYY-MM-DD' */
   asOf: string | null;
   /** "Oct 11" */
@@ -144,6 +146,7 @@ function metric(
     label: STATS_LABELS[store][key],
     tooltip,
     value: hasValue ? formatCount(value) : 'n/a',
+    count: hasValue ? value : null,
     asOf: hasValue ? asOf : null,
     asOfText: hasValue ? asOfText : null,
     days: hasValue ? days : null,

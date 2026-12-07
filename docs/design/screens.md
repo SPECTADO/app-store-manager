@@ -246,7 +246,7 @@ dependency on the scheduler. Used by the Docker `HEALTHCHECK`.
 
 ## 5. Usage stats UI (v1.1, 2026-10-13; [stats.md](stats.md) §7)
 Pages read `app_stats` only (via `queries.ts`); `STATS_ENABLED=false` hides every element below.
-- **Dashboard cell** (`components/stats/stats-lines.tsx` in `store-cell.tsx`): below "Pending review", two lines
+- **Dashboard cell** (`components/stats/stats-lines.tsx` in `store-cell.tsx`): below the versions, two lines
   with the exact labels and the number and "as of <date>", or "n/a" plus a short reason chip whose title is the
   hint; no row yet → "n/a · pending".
 - **Product page**: a "Usage (last 30 days)" card per store (`StatsCard` in `store-pane.tsx`): both numbers with
@@ -300,9 +300,21 @@ One table row per product with a block of channel rows per store: channel name, 
 (version, build), and `next` ("next 101 Halted 5 %"). Rows link with `channelHref`: production to
 `/production/<store>`, a TestFlight group to `/channels/apple/<groupId>`, a Play track to
 `/channels/google/<track>`. Attention chips keep `entryHref`, retargeted to the same routes (an Apple build chip
-links to the page of the group that holds the build, `refs.groupId`; to the channel list when no group is known). Filter `?attention=1`
-and the sort by attention are unchanged. The overview shows the same channel table plus stats; the old "Open
-wizard / TestFlight / tracks" buttons are gone.
+links to the page of the group that holds the build, `refs.groupId`; to the channel list when no group is known). The overview
+shows the same channel table plus stats; the old "Open wizard / TestFlight / tracks" buttons are gone.
+
+**Cards (2026-12-07).** The dashboard is a grid of product cards (`dashboard-cards.tsx`; 1 / 2 / 3 columns), not a
+table. A card: icon, name, attention badge, then an Apple and a Google section (`store-cell.tsx`): "In store" /
+"Not in store" (the production channel has a `current` slot), **Production** (`cell.production` = production
+`current`), **Testing** (`cell.latestTest`: the newest `current` or `next` of any testing channel by version, then
+build, with its channel name), the two stats lines, attention chips, sync age; the full channel rows fold away
+under "Channels (n)". Filter and sort (`dashboard-controls.tsx`, a GET form, state in the URL, parsed by
+`parseDashboardQuery`; unknown values fall back to defaults):
+- `?store=all|apple|google|both|none`: the stores the product must be in (`none` = in no store).
+- `?sort=attention|name|production|testing|downloads|active`: attention (default) and the rest descending, name
+  ascending; versions compare across both stores (the newer wins), downloads / active users are the sum of the
+  stores with stats enabled; missing values sort last; ties go by name.
+- `?attention=1`: only products with something to resolve (as before).
 
 ### 7.4 Production (function 1)
 - **Apple** (`/production/apple`): a "Live" card (version, build, state, release type, phased day), the form
