@@ -43,7 +43,7 @@ export function backupIfPending(
   const old = fs
     .readdirSync(dir)
     .filter((n) => BACKUP_PATTERN.test(n))
-    .sort()
+    .sort((a, b) => a.localeCompare(b))
     .slice(0, -BACKUP_KEEP);
   for (const name of old) fs.rmSync(path.join(dir, name), { force: true });
   log.info('database backed up before migrating', { file: path.basename(target) });

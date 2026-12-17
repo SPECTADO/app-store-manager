@@ -168,7 +168,7 @@ function safetyCopy(database: AppDb, at: number): string {
   const old = fs
     .readdirSync(dir)
     .filter((n) => SAFETY_PATTERN.test(n))
-    .sort()
+    .sort((a, b) => a.localeCompare(b))
     .slice(0, -SAFETY_KEEP);
   for (const n of old) fs.rmSync(path.join(dir, n), { force: true });
   return name;
@@ -395,7 +395,7 @@ export async function uploadBackup(
       async (onProgress) => {
         const key = `${t.prefix}${backup.fileName}`;
         await t.client.put(key, backup.bytes);
-        onProgress({ key, bytes: backup.bytes.length });
+        await onProgress({ key, bytes: backup.bytes.length });
         let deleted = 0;
         try {
           for (const o of expiredBackups(await t.client.list(t.prefix), t.prefix, t.keep)) {
