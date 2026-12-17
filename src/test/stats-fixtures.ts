@@ -42,7 +42,7 @@ export function statsFixtureJson<T = unknown>(store: StatsFixtureStore, name: st
 export function listStatsFixtures(store: StatsFixtureStore): string[] {
   return readdirSync(STATS_FIXTURE_DIRS[store])
     .filter((f) => f !== PROVENANCE_FILE)
-    .sort();
+    .sort((a, b) => a.localeCompare(b));
 }
 
 export function readProvenance(store: StatsFixtureStore): Record<string, ProvenanceEntry> {
