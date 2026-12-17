@@ -218,7 +218,7 @@ export function googleContract(name: string, setup: () => Promise<GoogleContract
       const drafts = current.filter((r) => r.status === 'draft').map(releaseKey);
       const kept = current.filter((r) => r.status !== 'draft').map(releaseKey);
       const result = await ctx.store.promote(ctx.packageName, { track, versionCode, status: 'draft', expectSuperseded: drafts });
-      expect(result.superseded.map(releaseKey).sort()).toEqual([...drafts].sort());
+      expect(result.superseded.map(releaseKey).sort((a, b) => a.localeCompare(b))).toEqual([...drafts].sort((a, b) => a.localeCompare(b)));
       expect(result.sent.map(releaseKey)).toEqual([...kept, versionCode]);
       expect(result.sent.some((r) => r.status === 'draft' && r.versionCodes.includes(versionCode))).toBe(true);
 

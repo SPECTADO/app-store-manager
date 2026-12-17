@@ -98,7 +98,7 @@ export function statsFixtureBytes(
 }
 
 export function md5Hex(bytes: Uint8Array): string {
-  return createHash('md5').update(bytes).digest('hex');
+  return createHash('md5').update(bytes).digest('hex'); // NOSONAR S4790 — test fixture mirroring Apple's MD5 segment checksum, not security
 }
 
 /**

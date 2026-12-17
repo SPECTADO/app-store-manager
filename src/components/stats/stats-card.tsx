@@ -11,7 +11,7 @@ function Metric({ metric }: { metric: StatsMetricView }) {
     <div className="space-y-0.5" data-stats-metric={metric.key}>
       <dt className="flex items-center gap-1 text-xs text-gray-500">
         {metric.label}
-        <span role="img" aria-label={metric.tooltip} title={metric.tooltip} tabIndex={0} className="cursor-help text-gray-400">
+        <span role="img" aria-label={metric.tooltip} title={metric.tooltip} className="cursor-help text-gray-400">
           <Info className="size-3.5" aria-hidden />
         </span>
       </dt>

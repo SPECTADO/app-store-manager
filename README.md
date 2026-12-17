@@ -1,5 +1,10 @@
 # Store Manager
 
+[![SonarQube Cloud](https://sonarcloud.io/images/project_badges/sonarcloud-light.svg)](https://sonarcloud.io/summary/overall?id=SPECTADO_app-store-manager&branch=main)
+[![Security Rating](https://sonarcloud.io/api/project_badges/measure?project=SPECTADO_app-store-manager&metric=security_rating)](https://sonarcloud.io/summary/overall?id=SPECTADO_app-store-manager&branch=main)
+[![Reliability Rating](https://sonarcloud.io/api/project_badges/measure?project=SPECTADO_app-store-manager&metric=reliability_rating)](https://sonarcloud.io/summary/overall?id=SPECTADO_app-store-manager&branch=main)
+[![Maintainability Rating](https://sonarcloud.io/api/project_badges/measure?project=SPECTADO_app-store-manager&metric=sqale_rating)](https://sonarcloud.io/summary/overall?id=SPECTADO_app-store-manager&branch=main)
+
 A small self-hosted web app to operate Apple App Store Connect and Google Play across several accounts and
 apps: see which version is where, move builds between TestFlight groups and Play tracks, and walk releases
 through review to the public. Every store mutation is recorded in an audit log.

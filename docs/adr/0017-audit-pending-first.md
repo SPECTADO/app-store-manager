@@ -1,3 +1,6 @@
+---
+spoor_id: 3fc62c65-c6e9-4767-9b5b-eb0c46853b91
+---
 # ADR-0017: Audit rows are written as pending before the store call
 
 - **Status:** Proposed

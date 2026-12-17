@@ -88,7 +88,7 @@ export function signRequest(input: SignInput): Record<string, string> {
     'x-amz-content-sha256': input.payloadSha256,
     'x-amz-date': date,
   };
-  const names = Object.keys(headers).sort();
+  const names = Object.keys(headers).sort((a, b) => Number(a > b) - Number(a < b)); // SigV4: code-unit order
   const canonicalHeaders = names.map((n) => `${n}:${String(headers[n]).trim().replace(/\s+/g, ' ')}\n`).join('');
   const signedHeaders = names.join(';');
   const query = [...input.url.searchParams.entries()]
@@ -109,6 +109,12 @@ export function signRequest(input: SignInput): Record<string, string> {
   };
 }
 
+function stripTrailingSlashes(s: string): string {
+  let end = s.length;
+  while (end > 0 && s[end - 1] === '/') end--;
+  return s.slice(0, end);
+}
+
 /** Base URL of the bucket (no trailing slash). Throws S3Error on an unusable endpoint. */
 export function bucketUrl(cfg: Pick<S3Config, 'endpoint' | 'region' | 'bucket' | 'forcePathStyle'>): string {
   const raw = cfg.endpoint.trim() || `https://s3.${cfg.region}.amazonaws.com`;
@@ -121,7 +127,7 @@ export function bucketUrl(cfg: Pick<S3Config, 'endpoint' | 'region' | 'bucket' |
   if (url.protocol !== 'https:' && url.protocol !== 'http:') {
     throw new S3Error('The S3 endpoint must be an http(s) URL', null, 'InvalidEndpoint');
   }
-  const base = url.pathname.replace(/\/+$/, '');
+  const base = stripTrailingSlashes(url.pathname);
   return cfg.forcePathStyle
     ? `${url.protocol}//${url.host}${base}/${uriEncode(cfg.bucket)}`
     : `${url.protocol}//${cfg.bucket}.${url.host}${base}`;
@@ -134,7 +140,7 @@ function decodeXml(s: string): string {
     .replace(/&quot;/g, '"')
     .replace(/&apos;/g, "'")
     .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, n: string) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n: string) => String.fromCodePoint(Number.parseInt(n, 16)))
     .replace(/&amp;/g, '&');
 }
 

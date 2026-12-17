@@ -277,19 +277,19 @@ export function appleContract(name: string, setup: () => Promise<AppleContractCt
       expect(dates).toEqual([...dates].sort((a, b) => b.localeCompare(a)));
       const state = await ctx.store.readAppState(ctx.appId);
       for (const b of state.builds) expect(inv.builds.map((x) => x.id)).toContain(b.id);
-      expect(inv.groups.map((g) => g.id).sort()).toEqual(state.groups.map((g) => g.id).sort());
+      expect(inv.groups.map((g) => g.id).sort((a, b) => a.localeCompare(b))).toEqual(state.groups.map((g) => g.id).sort((a, b) => a.localeCompare(b)));
     });
 
     it('listBuilds { groupId } returns exactly that group’s builds; listBetaGroups equals the inventory groups', async () => {
       const inv = await ctx.store.listBuilds(ctx.appId);
-      expect((await ctx.store.listBetaGroups(ctx.appId)).map((g) => g.id).sort()).toEqual(inv.groups.map((g) => g.id).sort());
+      expect((await ctx.store.listBetaGroups(ctx.appId)).map((g) => g.id).sort((a, b) => a.localeCompare(b))).toEqual(inv.groups.map((g) => g.id).sort((a, b) => a.localeCompare(b)));
       const groupId = inv.groups.find((g) => inv.builds.some((b) => b.groupIds.includes(g.id)))?.id;
       if (!groupId) return; // no group holds a build: nothing to filter
       const filtered = await ctx.store.listBuilds(ctx.appId, { groupId });
       expect(filtered.builds.length).toBeGreaterThan(0);
       for (const b of filtered.builds) expect(b.groupIds).toContain(groupId);
-      expect(filtered.builds.map((b) => b.id).sort()).toEqual(
-        inv.builds.filter((b) => b.groupIds.includes(groupId)).map((b) => b.id).sort(),
+      expect(filtered.builds.map((b) => b.id).sort((a, b) => a.localeCompare(b))).toEqual(
+        inv.builds.filter((b) => b.groupIds.includes(groupId)).map((b) => b.id).sort((a, b) => a.localeCompare(b)),
       );
     });
 
@@ -342,7 +342,7 @@ export function appleContract(name: string, setup: () => Promise<AppleContractCt
       if (!user) return t.skip();
       const apps = await ctx.store.listUserVisibleApps(user.id);
       expect(() => z.array(visibleAppSchema).parse(apps)).not.toThrow();
-      if (!user.visibleAppsTruncated) expect(apps.map((a) => a.id).sort()).toEqual(user.visibleApps.map((a) => a.id).sort());
+      if (!user.visibleAppsTruncated) expect(apps.map((a) => a.id).sort((a, b) => a.localeCompare(b))).toEqual(user.visibleApps.map((a) => a.id).sort((a, b) => a.localeCompare(b)));
     });
 
     it('updateGroupPublicLink round trip: set a limit, clear it', async (t) => {

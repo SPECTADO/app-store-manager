@@ -47,7 +47,7 @@ export function fakeS3(opts: { pageSize?: number; now?: () => number } = {}): Fa
     }
     if (method === 'GET' && key === '' && url.searchParams.get('list-type') === '2') {
       const prefix = url.searchParams.get('prefix') ?? '';
-      const keys = [...objects.keys()].filter((k) => k.startsWith(prefix)).sort();
+      const keys = [...objects.keys()].filter((k) => k.startsWith(prefix)).sort((a, b) => Number(a > b) - Number(a < b)); // code-unit order, as S3 lists keys
       const start = Number(url.searchParams.get('continuation-token') ?? 0);
       const page = keys.slice(start, start + pageSize);
       const more = start + pageSize < keys.length;

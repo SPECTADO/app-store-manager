@@ -1,3 +1,6 @@
+---
+spoor_id: 5b7dcd74-0c90-44ae-bc8c-6ef35a7e87b5
+---
 # ADR-0016: Product management is admin-only; members operate channels and releases
 
 - **Status:** Proposed

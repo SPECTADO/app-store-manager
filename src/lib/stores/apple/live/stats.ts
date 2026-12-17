@@ -120,7 +120,7 @@ function formatErrorJson(kind: AppleReportKind, e: FormatError): StoreErrorJson 
 }
 
 const isGzip = (b: Uint8Array) => b.byteLength >= 2 && b[0] === 0x1f && b[1] === 0x8b;
-const md5 = (b: Uint8Array) => createHash('md5').update(b).digest('hex');
+const md5 = (b: Uint8Array) => createHash('md5').update(b).digest('hex'); // NOSONAR S4790 — integrity check against the MD5 checksum Apple publishes per segment, not security
 
 /** Kinds that fail the whole fetchStats when a segment download fails; anything else skips the instance. */
 const FATAL_DOWNLOAD_KINDS: readonly string[] = ['auth', 'rate_limited', 'transient'];

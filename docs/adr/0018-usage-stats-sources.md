@@ -1,3 +1,6 @@
+---
+spoor_id: 29d91a4b-9e41-4091-8232-99f72396e7c3
+---
 # ADR-0018: Usage stats come from Apple Analytics Reports and the Play statistics export, once a day
 
 - **Status:** Accepted

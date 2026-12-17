@@ -100,6 +100,13 @@ export async function declareEncryptionAction(prev: ActionResult, form: FormData
   }
 }
 
+/** `s` without any run of trailing `ch` (a linear scan instead of a backtracking `/ch+$/` regex). */
+function trimTrailing(s: string, ch: string): string {
+  let end = s.length;
+  while (end > 0 && s[end - 1] === ch) end -= 1;
+  return s.slice(0, end);
+}
+
 /**
  * Adds testers: the `testers` textarea (one per line, `email[, first[, last]]`); a bare `email` / `firstName` /
  * `lastName` form (the old single-tester form) is read as one line. One result row per email.
@@ -111,7 +118,7 @@ export async function addTestersAction(prev: ActionResult, form: FormData): Prom
   if (!base.success) return fromZod(base.error);
   const text = form.get('testers');
   const single = [form.get('email'), form.get('firstName'), form.get('lastName')].map((v) => (typeof v === 'string' ? v : ''));
-  const parsed = parseTesterLines(typeof text === 'string' ? text : single.join(',').replace(/,+$/, ''));
+  const parsed = parseTesterLines(typeof text === 'string' ? text : trimTrailing(single.join(','), ','));
   if (!parsed.ok) return errorResult('validation', parsed.message, { fieldErrors: { testers: [parsed.message] } });
   try {
     const results = await addTesters(actor, { ...base.data, testers: parsed.testers });

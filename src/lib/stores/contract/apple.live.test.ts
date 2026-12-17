@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { describe } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { createLiveAppleStore } from '@/lib/stores/apple/live/adapter';
 import { APPLE_API_BASE, pathTemplate } from '@/lib/stores/apple/live/client';
@@ -90,6 +90,16 @@ const liveFetch: FetchLike = async (input, init) => {
   }
   return res;
 };
+
+// always on and offline: recorded fixtures must never carry personal data
+describe('AppleStore LIVE recording', () => {
+  it('redacts personal fields in recorded bodies and keeps the rest', () => {
+    const body = { data: [{ id: 'u-1', attributes: { email: 'a@b.cz', firstName: 'Ada', roles: ['ADMIN'], allAppsVisible: true } }] };
+    expect(redactBody(body)).toEqual({
+      data: [{ id: 'u-1', attributes: { email: 'redacted@example.com', firstName: 'REDACTED', roles: ['ADMIN'], allAppsVisible: true } }],
+    });
+  });
+});
 
 describe.skipIf(!config)('AppleStore LIVE (./.local-credentials/apple.json)', { timeout: 60_000 }, () => {
   appleContract('live', async () => {

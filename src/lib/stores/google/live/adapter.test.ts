@@ -421,7 +421,7 @@ describe('LIVE GoogleStore (store-adapter.md §2.1)', () => {
         r.commit(),
       ]);
       await store.promote(PKG, { track: 'qa', versionCode: '336', status: 'draft', releaseName: 'hotfix', expectSuperseded: [] });
-      ff.assertDone();
+      expect(() => ff.assertDone()).not.toThrow();
     });
 
     it('expectSuperseded mismatch → state_conflict before any write; the edit is deleted', async () => {
@@ -612,7 +612,7 @@ describe('LIVE GoogleStore (store-adapter.md §2.1)', () => {
         r.commit(),
       ]);
       await store.updateRollout(PKG, { track: 'production', versionCodes: ['330'], op: 'halt' });
-      ff.assertDone();
+      expect(() => ff.assertDone()).not.toThrow();
     });
 
     it('resume sends inProgress with the retained userFraction', async () => {
@@ -630,7 +630,7 @@ describe('LIVE GoogleStore (store-adapter.md §2.1)', () => {
         r.commit(),
       ]);
       await store.updateRollout(PKG, { track: 'production', versionCodes: ['2'], op: 'resume' });
-      ff.assertDone();
+      expect(() => ff.assertDone()).not.toThrow();
     });
 
     it('complete sends [target as completed] without userFraction; the older completed release retires', async () => {
