@@ -4,6 +4,7 @@
 [![Security Rating](https://sonarcloud.io/api/project_badges/measure?project=SPECTADO_app-store-manager&metric=security_rating)](https://sonarcloud.io/summary/overall?id=SPECTADO_app-store-manager&branch=main)
 [![Reliability Rating](https://sonarcloud.io/api/project_badges/measure?project=SPECTADO_app-store-manager&metric=reliability_rating)](https://sonarcloud.io/summary/overall?id=SPECTADO_app-store-manager&branch=main)
 [![Maintainability Rating](https://sonarcloud.io/api/project_badges/measure?project=SPECTADO_app-store-manager&metric=sqale_rating)](https://sonarcloud.io/summary/overall?id=SPECTADO_app-store-manager&branch=main)
+[![Coverage](https://sonarcloud.io/api/project_badges/measure?project=SPECTADO_app-store-manager&metric=coverage)](https://sonarcloud.io/summary/overall?id=SPECTADO_app-store-manager&branch=main)
 
 A small self-hosted web app to operate Apple App Store Connect and Google Play across several accounts and
 apps: see which version is where, move builds between TestFlight groups and Play tracks, and walk releases
@@ -153,6 +154,9 @@ Details: [docs/design/stats.md](docs/design/stats.md), ADR-0018 and ADR-0019.
   (`X.Y.Z`, `X.Y`), linux/amd64 (ADR-0021). The baked `BASE_URL` comes from the repository variable `BASE_URL`.
   To use it, `docker login ghcr.io` (the package is private) and replace `build:` in `docker-compose.yml` with
   `image: ghcr.io/piletilevi/app-store-manager:latest`.
+- **SonarQube Cloud (CI).** `.github/workflows/sonar.yml` runs typecheck, lint and tests with coverage on pushes to
+  main and on PRs, then scans with the repository secret `SONAR_TOKEN` (settings in `sonar-project.properties`).
+  Automatic Analysis must stay off in the SonarQube Cloud project, or the scanner is refused.
 - **`TRUST_PROXY`.** Off by default: login throttling is then per email only (5 failures per 15 min). Turn it on
   only when the proxy overwrites `X-Forwarded-For`; the per-IP limits then apply too.
 - **Health.** `GET /api/health` checks the database only and is public; the image's `HEALTHCHECK` calls it.
@@ -262,6 +266,7 @@ read only; `LIVE_STATS_SETUP=1` lets them POST a report request for a test app t
 pnpm install          # respects .npmrc (exact pins, 7-day release-age delay; ADR-0007)
 pnpm dev              # http://localhost:3000, mock mode by default (set STORE_MANAGER_MASTER_KEY in .env)
 pnpm test             # unit, mock contract and flow tests; offline, live suites skipped
+pnpm test:coverage    # same, with coverage/lcov.info (used by SonarQube Cloud)
 pnpm test:live        # live contract suites (needs ./.local-credentials/)
 LIVE_MUTATIONS=1 pnpm test:live
 LIVE_RECORD=1 pnpm test:live   # also writes redacted response bodies as fixtures

@@ -12,5 +12,11 @@ export default defineConfig({
     // better-sqlite3 is a native addon: one process per worker
     pool: "forks",
     testTimeout: 10_000,
+    // `pnpm test:coverage` (CI: .github/workflows/sonar.yml) writes coverage/lcov.info for SonarQube Cloud.
+    coverage: {
+      provider: "v8",
+      include: ["src/**/*.{ts,tsx}"],
+      reporter: ["text-summary", "lcov"],
+    },
   },
 });

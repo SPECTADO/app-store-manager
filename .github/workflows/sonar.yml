@@ -1,0 +1,82 @@
+# Tests with coverage, then a SonarQube Cloud scan (CI-based analysis: Automatic Analysis cannot import coverage).
+# Needs, once:
+#   - the repository secret SONAR_TOKEN;
+#   - Automatic Analysis switched OFF for the project (Administration > Analysis Method); the scanner is refused
+#     while it is on.
+# Without the secret (a fork's pull request) the tests still run and the scan is skipped with a notice.
+# Project settings: sonar-project.properties. Actions are pinned to commit SHAs (dependency-safety).
+name: Tests and SonarQube
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+concurrency:
+  group: sonar-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-scan:
+    name: tests, coverage, scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history: SonarQube needs it for blame and for new-code detection.
+          fetch-depth: 0
+
+      # The pnpm version comes from package.json's `packageManager`.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install (exactly the lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Lint
+        run: pnpm run lint
+
+      - name: Tests with coverage
+        run: pnpm run test:coverage
+
+      - name: Is the scan set up?
+        id: sonar
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          if [ -n "$SONAR_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::SONAR_TOKEN is not available here: the SonarQube scan is skipped."
+          fi
+
+      # The new-code period is "since the previous version": without a version every analysis of main counts
+      # everything since the first one as new code.
+      - name: Read the version
+        id: version
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: SonarQube scan
+        if: steps.sonar.outputs.enabled == 'true'
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: -Dsonar.projectVersion=${{ steps.version.outputs.version }}
