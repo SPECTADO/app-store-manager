@@ -186,7 +186,7 @@ describe('updateGroupPublicLink', () => {
     const body = { data: { type: 'betaGroups', id: 'bg-public', attributes: { publicLinkEnabled: false, publicLinkLimit: null } } };
     const { ff, store } = mk([call('PATCH', '/v1/betaGroups/bg-public', ok(groupPatched), body)]);
     await store.updateGroupPublicLink('bg-public', { enabled: false, limit: null });
-    ff.assertDone();
+    expect(() => ff.assertDone()).not.toThrow();
   });
 
   it('an empty answer is an unexpected response', async () => {

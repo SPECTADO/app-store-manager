@@ -202,7 +202,7 @@ export function buildLabel(b: Pick<AppleBuild, 'number' | 'marketingVersion'>): 
 
 /** "3.2.0" → "3.2.1"; "4" → "4.0.1". Unparseable strings are returned unchanged. */
 export function nextPatch(version: string): string {
-  const parts = version.split('.').map((p) => (/^\d+$/.test(p) ? Number(p) : NaN));
+  const parts = version.split('.').map((p) => (/^\d+$/.test(p) ? Number(p) : Number.NaN));
   if (parts.length === 0 || parts.length > 3 || parts.some(Number.isNaN)) return version;
   while (parts.length < 3) parts.push(0);
   return [parts[0], parts[1], (parts[2] ?? 0) + 1].join('.');

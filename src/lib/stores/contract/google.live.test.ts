@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { describe } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { decodeText } from '@/lib/domain/stats/decode';
 import { parseDelimited } from '@/lib/domain/stats/delimited';
@@ -136,6 +136,16 @@ function badCredentials(clientEmail: string): GoogleCredentials {
 }
 
 const config = loadConfig();
+
+// always on and offline: the live config must never point the mutation case at production
+describe('LIVE Google Play config', () => {
+  it('rejects a production scratchTrack and accepts a closed one', () => {
+    const base = { serviceAccountPath: 'sa.json', testPackage: 'com.example.app' };
+    expect(localSchema.safeParse({ ...base, scratchTrack: 'production' }).success).toBe(false);
+    expect(localSchema.safeParse({ ...base, scratchTrack: 'wear:production' }).success).toBe(false);
+    expect(localSchema.safeParse({ ...base, scratchTrack: 'scratch' }).success).toBe(true);
+  });
+});
 
 describe.skipIf(!config)('LIVE Google Play (./.local-credentials/google.json)', { timeout: 60_000 }, () => {
   // tests in a file run sequentially by default (no .concurrent anywhere in the contract suite)

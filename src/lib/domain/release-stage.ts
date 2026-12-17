@@ -45,7 +45,7 @@ export const RFD = 'READY_FOR_DISTRIBUTION';
 export const REPLACED = 'REPLACED_WITH_NEW_VERSION';
 
 export function isoTime(iso: string | null | undefined): number {
-  const t = iso ? Date.parse(iso) : NaN;
+  const t = iso ? Date.parse(iso) : Number.NaN;
   return Number.isNaN(t) ? 0 : t;
 }
 

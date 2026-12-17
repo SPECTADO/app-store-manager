@@ -483,7 +483,7 @@ describe('LIVE AppleStore: TestFlight mutations', () => {
     ]);
     await store.addBuildToGroup('bg-qa', 'b-420');
     await store.removeBuildFromGroup('bg-qa', 'b-420');
-    ff.assertDone();
+    expect(() => ff.assertDone()).not.toThrow();
   });
 
   it('submitBetaReview → POST /v1/betaAppReviewSubmissions with relationships.build', async () => {
@@ -506,7 +506,7 @@ describe('LIVE AppleStore: TestFlight mutations', () => {
       }),
     ]);
     await store.declareEncryption('b-415', false);
-    ff.assertDone();
+    expect(() => ff.assertDone()).not.toThrow();
   });
 
   const testerLink = { data: [{ type: 'betaTesters', id: 'bt-1' }] };
@@ -630,7 +630,7 @@ describe('LIVE AppleStore: versions', () => {
     await store.updateVersion('asv-331', { versionString: '3.3.2', releaseType: 'AFTER_APPROVAL' });
     await store.updateVersion('asv-331', { releaseType: 'MANUAL' });
     await store.updateVersion('asv-331', {});
-    ff.assertDone();
+    expect(() => ff.assertDone()).not.toThrow();
   });
 
   it('setVersionBuild → PATCH /v1/appStoreVersions/{vid}/relationships/build', async () => {
@@ -638,7 +638,7 @@ describe('LIVE AppleStore: versions', () => {
       call('PATCH', '/v1/appStoreVersions/asv-331/relationships/build', noContent, { data: { type: 'builds', id: 'b-420' } }),
     ]);
     await store.setVersionBuild('asv-331', 'b-420');
-    ff.assertDone();
+    expect(() => ff.assertDone()).not.toThrow();
   });
 
   const patchLoc = (id: string, text: string) =>
@@ -706,7 +706,7 @@ describe('LIVE AppleStore: versions', () => {
     await store.setPhasedState('pr-320', 'PAUSED');
     await store.setPhasedState('pr-320', 'ACTIVE');
     await store.setPhasedState('pr-320', 'COMPLETE');
-    ff.assertDone();
+    expect(() => ff.assertDone()).not.toThrow();
   });
 });
 
@@ -827,7 +827,7 @@ describe('LIVE AppleStore: review submissions', () => {
       }),
     ]);
     await store.cancelReview('rs-1');
-    ff.assertDone();
+    expect(() => ff.assertDone()).not.toThrow();
   });
 
   const resolve = (id: string, reply: FakeReply = ok({ data: { type: 'reviewSubmissionItems', id } })) =>
@@ -868,7 +868,7 @@ describe('LIVE AppleStore: review submissions', () => {
       }),
     ]);
     await store.removeSubmissionItem('rsi-p-2');
-    ff.assertDone();
+    expect(() => ff.assertDone()).not.toThrow();
   });
 });
 

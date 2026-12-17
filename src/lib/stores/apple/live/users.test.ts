@@ -157,7 +157,7 @@ describe('inviteTeamUser', () => {
       call('POST', '/v1/userInvitations', { status: 201, json: invitationCreated }, { data: { type: 'userInvitations', attributes: { ...attributes, allAppsVisible: true } } }),
     ]);
     await store.inviteTeamUser({ ...input, allAppsVisible: true });
-    ff.assertDone();
+    expect(() => ff.assertDone()).not.toThrow();
   });
 
   it('an ENTITY_* code on a 409 classifies as validation (error mapping order)', async () => {
@@ -191,21 +191,21 @@ describe('updateTeamUser', () => {
     const body = { data: { type: 'users', id: 'u-2', attributes, relationships: { visibleApps: { data: [{ type: 'apps', id: '1000000002' }] } } } };
     const { ff, store } = mk([call('PATCH', '/v1/users/u-2', ok(userPatched), body)]);
     await store.updateTeamUser('u-2', { ...patch, visibleAppIds: ['1000000002'] });
-    ff.assertDone();
+    expect(() => ff.assertDone()).not.toThrow();
   });
 
   it('an empty list is sent as an empty replacement', async () => {
     const body = { data: { type: 'users', id: 'u-2', attributes, relationships: { visibleApps: { data: [] } } } };
     const { ff, store } = mk([call('PATCH', '/v1/users/u-2', ok(userPatched), body)]);
     await store.updateTeamUser('u-2', { ...patch, visibleAppIds: [] });
-    ff.assertDone();
+    expect(() => ff.assertDone()).not.toThrow();
   });
 
   it('allAppsVisible ignores a given list', async () => {
     const attrs = { ...attributes, allAppsVisible: true };
     const { ff, store } = mk([call('PATCH', '/v1/users/u-2', ok(userPatched), { data: { type: 'users', id: 'u-2', attributes: attrs } })]);
     await store.updateTeamUser('u-2', { ...patch, allAppsVisible: true, visibleAppIds: ['1000000001'] });
-    ff.assertDone();
+    expect(() => ff.assertDone()).not.toThrow();
   });
 
   it('a 403 is permission', async () => {

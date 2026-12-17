@@ -389,27 +389,26 @@ export async function uploadBackup(
     recordRun({ at: started, ok: false, error: s3Message(e), durationMs: now() - started });
     throw e;
   }
-  const run = withAudit(
-    { actor, action: 'backup.upload', target: `Backup to S3 · ${t.bucket}/${t.prefix}`, params: { trigger } },
-    async (onProgress) => {
-      const key = `${t.prefix}${backup.fileName}`;
-      await t.client.put(key, backup.bytes);
-      onProgress({ key, bytes: backup.bytes.length });
-      let deleted = 0;
-      try {
-        for (const o of expiredBackups(await t.client.list(t.prefix), t.prefix, t.keep)) {
-          await t.client.delete(o.key);
-          deleted += 1;
-        }
-      } catch (e) {
-        logError(e, 'backup retention cleanup failed');
-      }
-      return { key, bytes: backup.bytes.length, deleted };
-    },
-    now,
-  );
   try {
-    const result = await run;
+    const result = await withAudit(
+      { actor, action: 'backup.upload', target: `Backup to S3 · ${t.bucket}/${t.prefix}`, params: { trigger } },
+      async (onProgress) => {
+        const key = `${t.prefix}${backup.fileName}`;
+        await t.client.put(key, backup.bytes);
+        onProgress({ key, bytes: backup.bytes.length });
+        let deleted = 0;
+        try {
+          for (const o of expiredBackups(await t.client.list(t.prefix), t.prefix, t.keep)) {
+            await t.client.delete(o.key);
+            deleted += 1;
+          }
+        } catch (e) {
+          logError(e, 'backup retention cleanup failed');
+        }
+        return { key, bytes: backup.bytes.length, deleted };
+      },
+      now,
+    );
     recordRun({ at: started, ok: true, key: result.key, bytes: result.bytes, durationMs: now() - started });
     log.info('backup uploaded', { trigger, bytes: result.bytes, deleted: result.deleted });
     return result;

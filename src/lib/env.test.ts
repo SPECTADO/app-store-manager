@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { resetRuntime } from '@/lib/runtime';
-import { EnvError, env, parseEnv, parseMasterKey } from './env';
+import { EnvError, env, parseEnv, parseMasterKey, trimTrailingSlashes } from './env';
 
 const KEY_HEX = 'ab'.repeat(32);
 const base = { STORE_MANAGER_MASTER_KEY: KEY_HEX };
@@ -87,5 +87,12 @@ describe('env', () => {
     resetRuntime();
     expect(env()).not.toBe(first);
     expect(env().STORE_MODE).toBe('mock');
+  });
+});
+
+describe('trimTrailingSlashes', () => {
+  it('matches the old /\\/+$/ replace on representative inputs', () => {
+    const inputs = ['', '/', '///', 'https://a.example', 'https://a.example/', 'https://a.example///', 'https://a.example/x/y//', '/a/b', 'a//b', `${'/'.repeat(5000)}x`];
+    for (const s of inputs) expect(trimTrailingSlashes(s)).toBe(s.replace(/\/+$/, '')); // NOSONAR S8786 — reference oracle in a test
   });
 });

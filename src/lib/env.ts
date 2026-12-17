@@ -37,6 +37,13 @@ export function isFiveFieldCron(value: string): boolean {
   return fields.length === 5 && fields.every((f) => CRON_FIELD.test(f));
 }
 
+/** `url` without trailing slashes (a linear scan instead of a backtracking `/\/+$/` regex). */
+export function trimTrailingSlashes(url: string): string {
+  let end = url.length;
+  while (end > 0 && url[end - 1] === '/') end -= 1;
+  return url.slice(0, end);
+}
+
 const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
@@ -85,7 +92,7 @@ const envSchema = z
   .transform((v) => ({
     ...v,
     STORE_MODE: v.STORE_MODE ?? 'mock',
-    BASE_URL: (v.BASE_URL ?? 'http://localhost:3000').replace(/\/+$/, ''),
+    BASE_URL: trimTrailingSlashes(v.BASE_URL ?? 'http://localhost:3000'),
   }));
 
 export type Env = z.output<typeof envSchema>;

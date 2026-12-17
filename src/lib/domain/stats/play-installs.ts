@@ -77,7 +77,7 @@ export function parsePlayInstalls(t: Table, pkg: string, file: PlayInstallsFile)
   }
 
   const days: PlayInstallsDay[] = [];
-  for (const date of [...byDate.keys()].sort()) {
+  for (const date of [...byDate.keys()].sort((a, b) => a.localeCompare(b))) {
     const rows = [...(byDate.get(date)?.values() ?? [])];
     const counted = rows.filter((r) => r.installs !== null);
     if (counted.length === 0) continue; // no installs value on this date: the date is missing, not 0
