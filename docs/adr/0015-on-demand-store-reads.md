@@ -1,3 +1,6 @@
+---
+spoor_id: aad1aa0b-7596-4e2e-89f7-ae422ccdc2fb
+---
 # ADR-0015: On-demand store reads for drill-downs (narrow exception to ADR-0005)
 
 - **Status:** Proposed
